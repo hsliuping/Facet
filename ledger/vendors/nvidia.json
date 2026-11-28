@@ -17,6 +17,36 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "free",
+      "label": "免费层",
+      "tier": "free",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://integrate.api.nvidia.com/v1",
+      "free": {
+        "kind": "forever",
+        "models": [
+          "nvidia/nemotron-3.5-nano-30b-a3b"
+        ],
+        "limits": {
+          "rpm": 40,
+          "note": "免费层=速率限制（多数模型约 40 RPM，控制台右上角显示），非 credits、无期限"
+        }
+      },
+      "models": [
+        "nvidia/nemotron-3.5-nano-30b-a3b"
+      ],
+      "evidence": {
+        "urls": [
+          "https://docs.api.nvidia.com/nim/docs/faq"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "官方无按量付费、无包月（文档明确无购买 credits 通道）；生产走 NIM 许可 $4,500/GPU/年 或伙伴端点。"
+      }
+    }
+  ],
   "notes": "免费层=速率限制（个人上限约 40 RPM），非 credits，无期限",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

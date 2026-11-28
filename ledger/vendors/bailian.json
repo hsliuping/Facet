@@ -22,6 +22,95 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "keys_url": "https://bailian.console.aliyun.com",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 39,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Essential",
+          "price": 79,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Standard",
+          "price": 139,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 312,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "团队版",
+          "price": 150,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "按坐席计价"
+          }
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://docs.bailian.console.aliyun.com/zh/model-studio/token-plan-personal-overview",
+          "https://help.aliyun.com/zh/model-studio/token-plan-team-overview"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "个人版 39/79/139/312 元/月，团队版 150 元/坐席/月；旧版 Coding Plan 停售过渡（仅剩 Pro 200 元/月）不入 plans；注册表 agent 模式即本渠道（billing 未标，按核实表归 token_plan）。"
+      }
+    },
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      "free": {
+        "kind": "one_time",
+        "grants": [
+          {
+            "tokens": 1000000,
+            "expires": "2027-02-26",
+            "conditions": "新人每款模型 100 万 tokens（70+ 主流模型，总额 7000 万+），仅华北2（北京），90 天有效",
+            "method": "自动发放"
+          }
+        ],
+        "models": [
+          "qwen3.5-plus"
+        ]
+      },
+      "models": [
+        "qwen3.5-plus"
+      ],
+      "evidence": {
+        "urls": [
+          "https://docs.bailian.console.aliyun.com/zh/model-studio/new-free-quota"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "按量价未逐模型抄录，以定价页为准。"
+      }
+    }
+  ],
   "notes": "新人每模型 100 万 tokens（70+ 模型，90 天，仅华北 2；历史口径 7000 万已过期）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

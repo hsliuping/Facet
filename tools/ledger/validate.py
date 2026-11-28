@@ -13,7 +13,8 @@ JSON Schema 表达不了的跨文件引用由这里补：
   * sources.*[].vendor       → vendors/<id>.json 必须存在
   * 文件名必须等于内容 id（vendorId / activityId 同时是文件名）
   * 编号重复（厂家 id / 活动 id）
-  * 日期字段须是真实日历日期且带时区（2026-02-30、缺时区时间戳拒绝）
+  * 日期字段须是真实日历日期；时间戳须带时区（2026-02-30、缺时区时间戳拒绝；
+    schema 声明为 date 的纯日期字段，如渠道 evidence.verified_at，不受时区约束）
     —— schema 的 format 关键字在裸 jsonschema 下不生效（可选库未装时不校验），
        所以真实日期在这里后置检查，不依赖 format checker。
   * 核实超 90 天的条目打「待复核」警告（stale_entries，警告级不阻断）。
@@ -67,7 +68,9 @@ def _walk_dates(node, where: str, errors: list[str]) -> None:
                 except ValueError:
                     errors.append(f"{where}.{key}: 非真实时间戳 {value!r}")
                 else:
-                    if parsed.tzinfo is None:
+                    # schema 允许把 verified_at 声明为 date（如渠道 evidence）：
+                    # 纯日期没有时刻，不做时区要求；带时刻的时间戳必须有时区。
+                    if parsed.tzinfo is None and ("T" in value or " " in value):
                         errors.append(f"{where}.{key}: 缺时区（统一 +08:00）{value!r}")
             else:
                 _walk_dates(value, f"{where}.{key}", errors)

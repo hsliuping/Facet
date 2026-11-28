@@ -17,6 +17,62 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "免费注册",
+      "tier": "free",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.llm7.io/v1",
+      "keys_url": "https://dash.llm7.io",
+      "free": {
+        "kind": "daily",
+        "models": [
+          "turbo"
+        ],
+        "limits": {
+          "rpm": 60,
+          "tpd": 100000,
+          "note": "免费注册即领 key：60 次/分 · 250 次/时 · 10 万 tokens/24h（每日循环）；超出按余额扣费"
+        }
+      },
+      "models": [
+        "turbo"
+      ],
+      "evidence": {
+        "urls": [
+          "https://docs.llm7.io/limits"
+        ],
+        "verified_at": "2026-11-28"
+      }
+    },
+    {
+      "type": "subscription",
+      "label": "Pro 订阅",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "plans": [
+        {
+          "name": "Pro",
+          "price": 12,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://docs.llm7.io/limits"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "订阅后 25 次/秒、1500/分、15000/时，pro+turbo 模型。"
+      }
+    }
+  ],
   "notes": "免费注册即领：60 次/分、250 次/时、10 万 tokens/24h（每日循环）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

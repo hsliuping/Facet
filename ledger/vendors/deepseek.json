@@ -21,6 +21,37 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.deepseek.com/v1",
+      "payg_price": {
+        "input": "0.15~0.3",
+        "output": "0.6~1.2",
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "none"
+      },
+      "models": [
+        "deepseek-flash",
+        "deepseek-chat"
+      ],
+      "evidence": {
+        "urls": [
+          "https://api-docs.deepseek.com/quick_start/pricing"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "峰谷计价，谷时半价，区间为峰/谷两档。"
+      }
+    }
+  ],
   "notes": "无明确免费额度；仅活动性赠送余额机制（如社区活动送余额）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

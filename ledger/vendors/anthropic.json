@@ -21,6 +21,50 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "anthropic",
+      "base_url": "https://api.anthropic.com",
+      "payg_price": {
+        "input": "3~5",
+        "output": "15~25",
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "voucher",
+        "grants": [
+          {
+            "expires": "2026-12-13",
+            "conditions": "新账号手机验证后一次性 $5 试用额度（15 天有效）",
+            "method": "手机验证后自动发放"
+          }
+        ],
+        "models": [
+          "claude-haiku-4-5",
+          "claude-opus-4-6"
+        ]
+      },
+      "models": [
+        "claude-haiku-4-5",
+        "claude-opus-4-6"
+      ],
+      "evidence": {
+        "urls": [
+          "https://docs.anthropic.com/en/docs/about-claude/pricing",
+          "https://support.anthropic.com/en/articles/8114531",
+          "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "Opus 4.6 $5/$25、Sonnet 4.6 $3/$15 每百万；Max/Ultra/Team 订阅绑 Console 每月送 API credits（$100/$200/至 $500）；Claude Pro $20/Max $100+ 订阅含 Claude Code 不含 API 用量。"
+      }
+    }
+  ],
   "notes": "新账号一次性 $5 试用额度（15 天内用完）；Max/Ultra 订阅绑 Console 每月送 API credits",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

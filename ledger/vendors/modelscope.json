@@ -17,6 +17,43 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "free",
+      "label": "免费推理（API-Inference）",
+      "tier": "free",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api-inference.modelscope.cn/v1",
+      "docs_url": "https://modelscope.cn/docs",
+      "keys_url": "https://modelscope.cn/my/myaccesstoken",
+      "free": {
+        "kind": "daily",
+        "grants": [
+          {
+            "expires": null,
+            "conditions": "每日登录 +200 魔粒，绑定阿里云账号再 +50，合计 250 魔粒/日（24h 有效）。魔粒非 tokens，按 0.5/1/2 粒/次抵扣；绑定阿里云账号是调用推理 API 的前置条件，未绑定一律 401",
+            "method": "每日登录魔搭领取魔粒"
+          }
+        ],
+        "models": [],
+        "limits": {
+          "rpd": 250,
+          "note": "250 魔粒/日 ≈ 250–500 次调用，随模型浮动"
+        }
+      },
+      "requires_checkin": true,
+      "models": ["Qwen/Qwen3-235B-A22B"],
+      "evidence": {
+        "urls": [
+          "https://modelscope.cn/docs/magicube/intro",
+          "https://modelscope.cn/docs"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "核实表 2026-11-13 初核，2026-11-19 口径勘误：200 魔粒仅登录部分，绑定阿里云 +50 合计 250（注册表保持 250）。无任何付费套餐，魔粒不可购买，商用官方指向商业平台 API。"
+      }
+    }
+  ],
   "notes": "免费靠魔粒抵扣：每日登录领 250 魔粒（约 250–500 次调用，当日有效），需绑定阿里云账号；模型清单以控制台为准",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

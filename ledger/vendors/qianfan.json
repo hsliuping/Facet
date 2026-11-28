@@ -22,6 +22,66 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://qianfan.baidubce.com/v2/tokenplan/personal",
+      "plans": [
+        {
+          "name": "Standard",
+          "price": 49.9,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://www.ithome.com/0/975/964.htm"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "个人版五档 Mini/Lite/Standard/Pro/Max；Mini ¥4.9 为首购限时价不入 plans；仅 Standard 经第三方报道确认，其余档待官网复核；sources.json 已登记 codingplan.html，若反查为在售 Coding 套餐则由 M2 管道产出 channel_added 提案。"
+      }
+    },
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://qianfan.baidubce.com/v2",
+      "free": {
+        "kind": "one_time",
+        "grants": [
+          {
+            "tokens": 1000000,
+            "expires": null,
+            "conditions": "新人免费额度以控制台领取页为准（历史口径 17 模型×100 万）",
+            "method": "控制台领取"
+          }
+        ],
+        "models": [
+          "ernie-5.5-flash-preview"
+        ]
+      },
+      "models": [
+        "ernie-5.5-flash-preview"
+      ],
+      "evidence": {
+        "urls": [
+          "https://cloud.baidu.com/doc/qianfan/s/wmh4sv6ya"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "另有 tokens 量包预付费与算力单元专属部署（4500~7500 元/月起）未单列。"
+      }
+    }
+  ],
   "notes": "新人免费额度以控制台领取页为准（历史活动口径 17 模型 × 100 万）；历史 8000 万/90 天活动已于 2026-07-14 结束",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

@@ -17,6 +17,37 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.x.ai/v1",
+      "payg_price": {
+        "input": 2,
+        "output": 6,
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": false
+      },
+      "free": {
+        "kind": "none"
+      },
+      "models": [
+        "grok-4.7"
+      ],
+      "evidence": {
+        "urls": [
+          "https://benchlm.ai/xai/api-pricing",
+          "https://docs.x.ai/docs/models"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "docs.x.ai 被墙，价格经官方价镜像交叉核实；消费级 SuperGrok 订阅不含 API。"
+      }
+    }
+  ],
   "notes": "无标准免费层（历史活动：数据共享换 $150/月 credits）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

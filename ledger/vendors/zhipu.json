@@ -30,6 +30,101 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "coding_plan",
+      "label": "Coding 套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://open.bigmodel.cn/api/coding/paas/v4",
+      "keys_url": "https://bigmodel.cn/apikey/coding-plan-per",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 118,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "积分制"
+          }
+        },
+        {
+          "name": "Pro",
+          "price": 538,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "积分制"
+          }
+        },
+        {
+          "name": "Max",
+          "price": 1078,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "积分制"
+          }
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://www.bigmodel.cn/glm-coding",
+          "https://docs.bigmodel.cn/cn/coding-plan/team"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "Lite/Pro/Max 118/538/1078 元/月，积分制；老用户保留 49/149 元档；团队版 2 席位起购。"
+      }
+    },
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://open.bigmodel.cn/api/paas/v4",
+      "keys_url": "https://bigmodel.cn/usercenter/proj-mgmt/apikeys",
+      "payg_price": {
+        "input": 8,
+        "output": 28,
+        "currency": "CNY",
+        "unit": "1M_tokens",
+        "tiered": false
+      },
+      "free": {
+        "kind": "forever",
+        "grants": [
+          {
+            "tokens": 20000000,
+            "expires": null,
+            "conditions": "注册送 2000 万 tokens 体验包（全模型共享）",
+            "method": "注册自动发放"
+          }
+        ],
+        "models": [
+          "glm-4-flash",
+          "glm-4.7-flash"
+        ]
+      },
+      "models": [
+        "glm-4-flash",
+        "glm-4.7-flash"
+      ],
+      "evidence": {
+        "urls": [
+          "https://bigmodel.cn/pricing",
+          "https://www.bigmodel.cn/invite",
+          "https://docs.bigmodel.cn/cn/guide/start/pricing"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "GLM-5.3 输入 8/输出 28 元每百万；GLM-4-Flash 长期免费，GLM-4.7-Flash/FlashX 限时免费未入永久名单。"
+      }
+    }
+  ],
   "notes": "注册送 2000 万 tokens 体验包（全模型共享，未单列各模型）；GLM-4-Flash 长期免费、GLM-4.7-Flash/FlashX 限时免费",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

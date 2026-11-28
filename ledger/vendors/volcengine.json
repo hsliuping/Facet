@@ -22,6 +22,99 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+      "docs_url": "https://www.volcengine.com/docs/82379",
+      "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+      "payg_price": {
+        "input": "0.8~2.4",
+        "output": null,
+        "currency": "CNY",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "one_time",
+        "grants": [
+          {
+            "tokens": 500000,
+            "expires": null,
+            "conditions": "注册开通后各模型自动领取约 50 万 tokens 免费推理额度，仅抵扣按量后付费；另有「安心体验」用完即停",
+            "method": "自动发放"
+          }
+        ],
+        "models": [],
+        "limits": {
+          "note": "免费额度因账户而异，推送文案须写明条件"
+        }
+      },
+      "models": ["doubao-seed-1.6"],
+      "evidence": {
+        "urls": [
+          "https://ark.volcengine.com/region:cn-beijing/docs/free-inference-quota",
+          "https://www.volcengine.com/docs/82379/1159200",
+          "https://www.volcengine.com/docs/82379/1544106"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "核实表 2026-11-13 初核、11-16 勘误。按量价只记 doubao-seed-1.6 输入 0.8~2.4 元/百万 tokens 区间，逐模型价以定价页为准；11.11「注册领 2500 万」为限时营销（至 2026-11-30），不进基准。"
+      }
+    },
+    {
+      "type": "coding_plan",
+      "label": "Coding 套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+      "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/coding-plan-personal-get-started",
+      "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+      "plans": [
+        { "name": "个人版 Lite", "price": 40, "currency": "CNY", "period": "month" },
+        { "name": "个人版 Pro", "price": 200, "currency": "CNY", "period": "month" },
+        { "name": "企业版 Team Lite", "price": 120, "currency": "CNY", "period": "month" },
+        { "name": "企业版 Team Pro", "price": 600, "currency": "CNY", "period": "month" }
+      ],
+      "free": { "kind": "none" },
+      "evidence": {
+        "urls": [
+          "https://docs.volcengine.com/docs/ark/model-pricing",
+          "https://ark.volcengine.com/region:cn-beijing/docs/82379/2276791"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "个人版 40/200 元/月，企业版 Team Lite/Pro 120/600 元/月（核实表标注的注册表遗漏项）。新用户首购特惠 2026-03-17 起暂停，促销价不入基准。"
+      }
+    },
+    {
+      "type": "agent_plan",
+      "label": "Agent 套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+      "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/agent-plan-personal-plan-overview",
+      "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/subscription/agent-plan",
+      "plans": [
+        { "name": "个人版 Small", "price": 40, "currency": "CNY", "period": "month" },
+        { "name": "个人版 Medium", "price": 200, "currency": "CNY", "period": "month" },
+        { "name": "个人版 Large", "price": 500, "currency": "CNY", "period": "month" },
+        { "name": "个人版 Max", "price": 1000, "currency": "CNY", "period": "month" }
+      ],
+      "free": { "kind": "none" },
+      "evidence": {
+        "urls": [
+          "https://ark.volcengine.com/region:cn-beijing/docs/agent-plan-personal-plan-overview"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "个人版 Small/Medium/Large/Max 40/200/500/1000 元/月。"
+      }
+    }
+  ],
   "notes": "开通即领各模型约 50 万 tokens（按量抵扣）；11.11 活动另可领 2500 万（至 2026-11-30，限时营销）；协作奖励计划每日最高 500 万/模型（活动期）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

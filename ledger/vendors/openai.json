@@ -21,6 +21,37 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.openai.com/v1",
+      "payg_price": {
+        "input": 5,
+        "output": 30,
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "none"
+      },
+      "models": [
+        "gpt-5.5",
+        "text-embedding-3-small"
+      ],
+      "evidence": {
+        "urls": [
+          "https://platform.openai.com/docs/pricing"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "gpt-5.5 $5/$30 每百万；新账号无赠送 credits（$5 试用 2025 年中取消）；ChatGPT Plus/Pro 订阅含 Codex 用量但非 API 计费。"
+      }
+    }
+  ],
   "notes": "新账号无赠送 credits（历史 $5 试用已取消）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

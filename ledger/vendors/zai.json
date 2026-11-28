@@ -25,6 +25,82 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.z.ai/api/paas/v4",
+      "payg_price": {
+        "input": 1.4,
+        "output": 4.4,
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "forever",
+        "models": [
+          "glm-4.7-flash",
+          "glm-4.5-flash",
+          "glm-4.6v-flash"
+        ]
+      },
+      "models": [
+        "glm-4.7-flash",
+        "glm-4.5-flash",
+        "glm-4.6v-flash"
+      ],
+      "evidence": {
+        "urls": [
+          "https://docs.z.ai/guides/overview/pricing"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "GLM-5.3 输入 $1.4/输出 $4.4 每百万；GLM-4.7-Flash/4.5-Flash/4.6V-Flash 输入输出完全免费。"
+      }
+    },
+    {
+      "type": "coding_plan",
+      "label": "Coding Plan 订阅",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 18,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 80,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Max",
+          "price": 168,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://z.ai/subscribe",
+          "https://docs.z.ai/devpack/overview",
+          "https://docs.z.ai/devpack/teamplan"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "Lite/Pro/Max $18/$80/$168 每月，季/年付打折；Team Plan 企业订阅见文档；接入端点未登记故省略 base_url。"
+      }
+    }
+  ],
   "notes": "GLM Flash 系列完全免费；GLM Coding Plan $18 起",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

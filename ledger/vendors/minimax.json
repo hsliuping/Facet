@@ -17,6 +17,49 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "token_plan",
+      "label": "Token Plan",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.minimax.cn/v1",
+      "docs_url": "https://platform.minimaxi.com/docs/token-plan/quickstart",
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://www.minimaxi.com/document/Price"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "注册表 agent 模式 label 即 Token Plan；档位与价格未在核实表登记，待官网复核。"
+      }
+    },
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.minimax.cn/v1",
+      "docs_url": "https://platform.minimaxi.com/docs",
+      "free": {
+        "kind": "none"
+      },
+      "models": [
+        "minimax-m3"
+      ],
+      "evidence": {
+        "urls": [
+          "https://www.minimaxi.com/document/Price"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "无免费额度；按量价目待核。"
+      }
+    }
+  ],
   "notes": "无免费额度",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

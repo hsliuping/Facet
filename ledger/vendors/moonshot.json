@@ -17,6 +17,48 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.moonshot.cn/v1",
+      "payg_price": {
+        "input": 13,
+        "output": 68,
+        "currency": "CNY",
+        "unit": "1M_tokens",
+        "tiered": false
+      },
+      "free": {
+        "kind": "voucher",
+        "grants": [
+          {
+            "expires": "2027-02-26",
+            "conditions": "国内新用户注册实名后赠 15 元代金券，仅抵扣按量（90 天有效）",
+            "method": "注册自动发放"
+          }
+        ],
+        "models": [
+          "kimi-k3.1-pro"
+        ]
+      },
+      "models": [
+        "kimi-k3.1-pro"
+      ],
+      "evidence": {
+        "urls": [
+          "https://platform.kimi.com/docs/pricing/chat",
+          "https://platform.kimi.com/docs/guide/product-plans",
+          "https://www.kimi.com/zh-cn/help/kimi-api/api-free-trial"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "kimi-k3.1-pro 输入 13/输出 68 元每百万；官方明确无订阅制；Kimi Code 订阅（Plus ¥99/Pro ¥199/Max ¥699/Ultra ¥1399）与开放平台 API 不互通，不计渠道。"
+      }
+    }
+  ],
   "notes": "注册实名赠 ¥15 代金券（3 个月内用完，仅按量抵扣）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

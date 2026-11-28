@@ -29,6 +29,43 @@
       "tier": "paid"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费（含永久免费模型）",
+      "tier": "free",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.siliconflow.cn/v1",
+      "free": {
+        "kind": "forever",
+        "models": [
+          "XingChenAGI/Xing4.0-29B",
+          "THUDM/GLM-Z1-9B-0414",
+          "tencent/Hunyuan-MT-7B"
+        ],
+        "grants": [
+          {
+            "conditions": "新用户注册实名赠 ¥14 体验金（免费模型不扣此赠金）",
+            "method": "注册实名后自动发放"
+          }
+        ]
+      },
+      "models": [
+        "XingChenAGI/Xing4.0-29B",
+        "THUDM/GLM-Z1-9B-0414",
+        "tencent/Hunyuan-MT-7B"
+      ],
+      "evidence": {
+        "urls": [
+          "https://cloud-rd.siliconflow.cn/pricing",
+          "https://api-docs.siliconflow.cn/docs/release-notes/overview"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "免费模型 0 元计费；限速账户级约 1000–10000 RPM；/v1/user/info 已于 2026-08-14 退役（410），免费清单走策略级；Qwen/Qwen3-8B 已转付费剔除。"
+      }
+    }
+  ],
   "notes": "3 个永久免费模型（0 元计费、不扣赠金）；注册实名赠 ¥14 体验金（一次性）；限速账户级约 1000–10000 RPM",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

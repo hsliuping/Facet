@@ -21,6 +21,40 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://openrouter.ai/api/v1",
+      "free": {
+        "kind": "forever",
+        "models": [
+          "flint-v1.0:free",
+          "inkling-2-small:free"
+        ],
+        "limits": {
+          "rpm": 20,
+          "rpd": 50,
+          "note": "余额<$10 50 次/天；累计充值 ≥$10 后 1,000 次/天"
+        }
+      },
+      "models": [
+        "flint-v1.0:free",
+        "inkling-2-small:free"
+      ],
+      "evidence": {
+        "urls": [
+          "https://openrouter.ai/docs/api-reference/limits",
+          "https://openrouter.ai/pricing"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "25+ :free 模型；预付 credits pass-through 原价，Standard 收 5.5% 手续费（Business 8%）；BYOK 每月 $25,000 推理额免平台费。"
+      }
+    }
+  ],
   "notes": "25+ 个 :free 模型；未充值 20 RPM/50 次每天，充 $10 后 1000 次/天（速率限制）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

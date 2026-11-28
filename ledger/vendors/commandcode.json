@@ -25,6 +25,94 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "free",
+      "label": "免费模型",
+      "tier": "free",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.commandcode.ai/provider/v1",
+      "free": {
+        "kind": "daily",
+        "models": [
+          "glyph-cluster:free",
+          "crouton-alpha",
+          "inkling-2-small:free"
+        ],
+        "limits": {
+          "rpd": 1000,
+          "note": "glyph-cluster:free / crouton-alpha 各 1000 请求/天；inkling-2-small:free 200/天"
+        }
+      },
+      "models": [
+        "glyph-cluster:free",
+        "crouton-alpha",
+        "inkling-2-small:free"
+      ],
+      "evidence": {
+        "urls": [
+          "https://commandcode.ai/docs/resources/pricing-limits"
+        ],
+        "verified_at": "2026-11-28"
+      }
+    },
+    {
+      "type": "subscription",
+      "label": "套餐 API",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://api.commandcode.ai/provider/v1",
+      "plans": [
+        {
+          "name": "Go",
+          "price": 1,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "GOAT",
+          "price": 10,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 20,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://commandcode.ai/docs/resources/pricing-limits"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "另有 Provider $15（按量 API）/ Max 系 / Team / Enterprise 档未核实价格。"
+      }
+    },
+    {
+      "type": "pack",
+      "label": "一次性充值 credits",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://commandcode.ai/docs/resources/pricing-limits"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "一次性充值 credits 按量扣费、永不过期；支持支付宝/微信/加密币。"
+      }
+    }
+  ],
   "notes": "glyph-cluster:free / crouton-alpha 各约 1000 请求/天，inkling-2-small:free 约 200/天（速率限制）",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

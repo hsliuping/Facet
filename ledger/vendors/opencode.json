@@ -17,6 +17,80 @@
       "tier": "free"
     }
   ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量付费（Models）",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://opencode.ai/inference/openai/v1",
+      "payg_price": {
+        "input": 0.15,
+        "output": 0.5,
+        "currency": "USD",
+        "unit": "1M_tokens",
+        "tiered": true
+      },
+      "free": {
+        "kind": "forever",
+        "models": [
+          "big-pickle"
+        ]
+      },
+      "models": [
+        "big-pickle"
+      ],
+      "evidence": {
+        "urls": [
+          "https://opencode.ai/docs/zen"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "Zen 目录含 12+ 免费模型（Big Pickle、Exo Free 等），清单以控制台为准。"
+      }
+    },
+    {
+      "type": "agent_plan",
+      "label": "Go 订阅套餐",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://opencode.ai/inference/go/openai/v1",
+      "plans": [
+        {
+          "name": "Go",
+          "price": 10,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Go Plus",
+          "price": 40,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Go Teams",
+          "price": 20,
+          "currency": "USD",
+          "period": "month",
+          "quota": {
+            "note": "按人计价"
+          }
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://opencode.ai/go"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "Go 首月 $5 为首购限时价不入 plans；Go Teams 按人计价。"
+      }
+    }
+  ],
   "notes": "Models 端点含 12+ 免费模型（Big Pickle、Exo Free 等，以控制台清单为准）；Go 订阅另含 DeepSWE 选定的付费模型",
   "verified_at": "2026-11-27T12:00:00+08:00",
   "sources": [

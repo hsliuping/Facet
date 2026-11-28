@@ -129,6 +129,221 @@
       "vendor": "zai",
       "url": "https://docs.z.ai",
       "parser": "dom"
+    },
+    {
+      "vendor": "volcengine",
+      "url": "https://www.volcengine.com/docs/82379/1544106",
+      "parser": "dom"
+    },
+    {
+      "vendor": "volcengine",
+      "url": "https://docs.volcengine.com/docs/ark/model-pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "volcengine",
+      "url": "https://ark.volcengine.com/region:cn-beijing/docs/agent-plan-personal-plan-overview",
+      "parser": "dom"
+    },
+    {
+      "vendor": "volcengine",
+      "url": "https://ark.volcengine.com/region:cn-beijing/docs/free-inference-quota",
+      "parser": "dom"
+    },
+    {
+      "vendor": "bailian",
+      "url": "https://docs.bailian.console.aliyun.com/zh/model-studio/new-free-quota",
+      "parser": "dom"
+    },
+    {
+      "vendor": "bailian",
+      "url": "https://docs.bailian.console.aliyun.com/zh/model-studio/token-plan-personal-overview",
+      "parser": "dom"
+    },
+    {
+      "vendor": "bailian",
+      "url": "https://help.aliyun.com/zh/model-studio/token-plan-team-overview",
+      "parser": "dom"
+    },
+    {
+      "vendor": "bailian",
+      "url": "https://help.aliyun.com/zh/model-studio/coding-plan",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zhipu",
+      "url": "https://bigmodel.cn/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zhipu",
+      "url": "https://www.bigmodel.cn/glm-coding",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zhipu",
+      "url": "https://docs.bigmodel.cn/cn/guide/start/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zhipu",
+      "url": "https://docs.bigmodel.cn/cn/coding-plan/team",
+      "parser": "dom"
+    },
+    {
+      "vendor": "modelscope",
+      "url": "https://modelscope.cn/docs/magicube/intro",
+      "parser": "dom"
+    },
+    {
+      "vendor": "siliconflow",
+      "url": "https://cloud-rd.siliconflow.cn/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "hunyuan",
+      "url": "https://cloud.tencent.com/document/product/1729/97731",
+      "parser": "dom"
+    },
+    {
+      "vendor": "qianfan",
+      "url": "https://cloud.baidu.com/doc/qianfan/s/wmh4sv6ya",
+      "parser": "dom"
+    },
+    {
+      "vendor": "moonshot",
+      "url": "https://platform.kimi.com/docs/pricing/chat",
+      "parser": "dom"
+    },
+    {
+      "vendor": "moonshot",
+      "url": "https://platform.kimi.com/docs/guide/product-plans",
+      "parser": "dom"
+    },
+    {
+      "vendor": "moonshot",
+      "url": "https://www.kimi.com/zh-cn/help/kimi-api/api-free-trial",
+      "parser": "dom"
+    },
+    {
+      "vendor": "xiaomi",
+      "url": "https://mimo.mi.com/docs/zh-CN/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "xiaomi",
+      "url": "https://mimo.mi.com/docs/zh-CN/price/tokenplan/subscription",
+      "parser": "dom"
+    },
+    {
+      "vendor": "xiaomi",
+      "url": "https://mimo.mi.com/docs/zh-CN/quick-start/faq/promotions",
+      "parser": "dom"
+    },
+    {
+      "vendor": "xiaomi",
+      "url": "https://platform.xiaomimimo.com/token-plan?edition=TEAM",
+      "parser": "dom"
+    },
+    {
+      "vendor": "deepseek",
+      "url": "https://api-docs.deepseek.com/quick_start/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "deepseek",
+      "url": "https://api-docs.deepseek.com/faq",
+      "parser": "dom"
+    },
+    {
+      "vendor": "minimax",
+      "url": "https://www.minimaxi.com/document/Price",
+      "parser": "dom"
+    },
+    {
+      "vendor": "teleai",
+      "url": "https://www.teleai.com.cn/product/Xing4_29B",
+      "parser": "dom"
+    },
+    {
+      "vendor": "teleai",
+      "url": "https://www.ctyun.cn/document/11094224/11094241",
+      "parser": "dom"
+    },
+    {
+      "vendor": "google",
+      "url": "https://ai.google.dev/gemini-api/docs/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "openrouter",
+      "url": "https://openrouter.ai/docs/api-reference/limits",
+      "parser": "dom"
+    },
+    {
+      "vendor": "nvidia",
+      "url": "https://docs.api.nvidia.com/nim/docs/faq",
+      "parser": "dom"
+    },
+    {
+      "vendor": "llm7",
+      "url": "https://docs.llm7.io/limits",
+      "parser": "dom"
+    },
+    {
+      "vendor": "opencode",
+      "url": "https://opencode.ai/docs/zen",
+      "parser": "dom"
+    },
+    {
+      "vendor": "opencode",
+      "url": "https://opencode.ai/go",
+      "parser": "dom"
+    },
+    {
+      "vendor": "commandcode",
+      "url": "https://commandcode.ai/docs/resources/pricing-limits",
+      "parser": "dom"
+    },
+    {
+      "vendor": "openai",
+      "url": "https://platform.openai.com/docs/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "anthropic",
+      "url": "https://docs.anthropic.com/en/docs/about-claude/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "anthropic",
+      "url": "https://platform.claude.com/docs/en/about-claude/api-credits-for-subscribers",
+      "parser": "dom"
+    },
+    {
+      "vendor": "anthropic",
+      "url": "https://support.anthropic.com/en/articles/8114531",
+      "parser": "dom"
+    },
+    {
+      "vendor": "xai",
+      "url": "https://benchlm.ai/xai/api-pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zai",
+      "url": "https://docs.z.ai/guides/overview/pricing",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zai",
+      "url": "https://z.ai/subscribe",
+      "parser": "dom"
+    },
+    {
+      "vendor": "zai",
+      "url": "https://docs.z.ai/devpack/overview",
+      "parser": "dom"
     }
   ],
   "probe_endpoints": [
