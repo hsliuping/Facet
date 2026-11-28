@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-11-14T23:17:48Z",
+  "generated_at": "2026-11-28T21:03:45Z",
   "generator": "weekly_maintenance@0.1.0",
   "policy": {
     "free_first": true,
@@ -14,54 +14,45 @@
           "火山引擎agentplan6198",
           "火山引擎codingplan0241",
           "deepseek",
-          "$free"
+          "$free",
+          "zhipu",
+          "电信免费"
         ],
         "suggested": [
-          "百炼免费",
-          "opencodego免费",
-          "火山引擎免费-6198",
+          "nvidia-nim",
           "火山引擎免费0241",
+          "opencodego免费",
           "free-tier",
           "魔搭免费",
-          "nvidia-nim",
-          "deepseek",
-          "glm-plan",
+          "魔搭免费-0241",
           "opencodego",
           "火山引擎agentplan6198",
           "火山引擎codingplan0241"
         ],
         "evidence": {
-          "百炼免费": {
+          "nvidia-nim": {
             "tier": "free",
-            "wire": "kimi-k3.1-pro",
-            "model": "moonshotai/kimi-k3.1-pro",
-            "context_window": 1048576,
-            "tool_call": true,
-            "output_per_mtok": 10.0
-          },
-          "opencodego免费": {
-            "tier": "free",
-            "wire": "longcat-2.5-free",
-            "model": "opencode/longcat-2.5-free",
+            "wire": "stepfun-ai/step-5-preview",
+            "model": "stepfun/step-5-preview",
             "context_window": 1000000,
             "tool_call": true,
-            "output_per_mtok": 0.0
-          },
-          "火山引擎免费-6198": {
-            "tier": "free",
-            "wire": "deepseek-v4-1-flash-economy-261017",
-            "model": "byteplus/deepseek-v4-1-flash-economy-261017",
-            "context_window": 1000000,
-            "tool_call": true,
-            "output_per_mtok": 0.48
+            "output_per_mtok": 2.98895
           },
           "火山引擎免费0241": {
             "tier": "free",
-            "wire": "deepseek-v4-1-flash-261017",
-            "model": "byteplus/deepseek-v4-1-flash-261017",
+            "wire": "deepseek-v4-flash-ga-260731",
+            "model": "volcengine/deepseek-v4-flash-ga-260731",
             "context_window": 1000000,
             "tool_call": true,
-            "output_per_mtok": 0.6
+            "output_per_mtok": 1.3359
+          },
+          "opencodego免费": {
+            "tier": "free",
+            "wire": "grok-4.7",
+            "model": "azure/grok-4.7",
+            "context_window": 500000,
+            "tool_call": true,
+            "output_per_mtok": 6.0
           },
           "free-tier": {
             "tier": "free",
@@ -79,29 +70,13 @@
             "tool_call": true,
             "output_per_mtok": 0.5
           },
-          "nvidia-nim": {
+          "魔搭免费-0241": {
             "tier": "free",
-            "wire": "nvidia/nemotron-3-ultra-550b-a55b",
-            "model": "baseten/nvidia-nemotron-3-ultra-550b-a55b",
-            "context_window": 202800,
+            "wire": "Qwen/Qwen3.8-Flash-Next",
+            "model": "requesty/qwen3.8-flash-next",
+            "context_window": 262144,
             "tool_call": true,
-            "output_per_mtok": 2.4
-          },
-          "deepseek": {
-            "tier": "paid",
-            "wire": "deepseek-flash",
-            "model": "deepseek/deepseek-flash",
-            "context_window": 1048576,
-            "tool_call": true,
-            "output_per_mtok": 0.6
-          },
-          "glm-plan": {
-            "tier": "unknown",
-            "wire": "glm-5.3-flash",
-            "model": "zhipuai/glm-5.3-flash",
-            "context_window": 1000000,
-            "tool_call": true,
-            "output_per_mtok": 0.41831
+            "output_per_mtok": 0.5
           },
           "opencodego": {
             "tier": "paid",
@@ -113,11 +88,11 @@
           },
           "火山引擎agentplan6198": {
             "tier": "paid",
-            "wire": "glm-5.3",
-            "model": "alibaba-cn/glm-5.3",
+            "wire": "glm-5.3-flash",
+            "model": "zhipuai/glm-5.3-flash",
             "context_window": 1000000,
             "tool_call": true,
-            "output_per_mtok": 3.851
+            "output_per_mtok": 0.41831
           },
           "火山引擎codingplan0241": {
             "tier": "paid",
@@ -138,21 +113,20 @@
           "free-tier",
           "nvidia-nim",
           "魔搭免费",
-          "$free"
+          "$free",
+          "zhipu",
+          "电信免费"
         ],
         "suggested": [
           "free-tier",
-          "opencodego免费",
-          "火山引擎免费-6198",
           "魔搭免费",
+          "魔搭免费-0241",
           "火山引擎免费0241",
           "nvidia-nim",
-          "百炼免费",
-          "glm-plan",
+          "opencodego免费",
+          "火山引擎agentplan6198",
           "火山引擎codingplan0241",
-          "deepseek",
-          "opencodego",
-          "火山引擎agentplan6198"
+          "opencodego"
         ],
         "evidence": {
           "free-tier": {
@@ -163,23 +137,15 @@
             "tool_call": true,
             "output_per_mtok": 0.0
           },
-          "opencodego免费": {
-            "tier": "free",
-            "wire": "longcat-2.5-free",
-            "model": "opencode/longcat-2.5-free",
-            "context_window": 1000000,
-            "tool_call": true,
-            "output_per_mtok": 0.0
-          },
-          "火山引擎免费-6198": {
-            "tier": "free",
-            "wire": "deepseek-v4-1-flash-economy-261017",
-            "model": "byteplus/deepseek-v4-1-flash-economy-261017",
-            "context_window": 1000000,
-            "tool_call": true,
-            "output_per_mtok": 0.48
-          },
           "魔搭免费": {
+            "tier": "free",
+            "wire": "Qwen/Qwen3.8-Flash-Next",
+            "model": "requesty/qwen3.8-flash-next",
+            "context_window": 262144,
+            "tool_call": true,
+            "output_per_mtok": 0.5
+          },
+          "魔搭免费-0241": {
             "tier": "free",
             "wire": "Qwen/Qwen3.8-Flash-Next",
             "model": "requesty/qwen3.8-flash-next",
@@ -189,30 +155,30 @@
           },
           "火山引擎免费0241": {
             "tier": "free",
-            "wire": "deepseek-v4-1-flash-261017",
-            "model": "byteplus/deepseek-v4-1-flash-261017",
+            "wire": "deepseek-v4-flash-ga-260731",
+            "model": "volcengine/deepseek-v4-flash-ga-260731",
             "context_window": 1000000,
             "tool_call": true,
-            "output_per_mtok": 0.6
+            "output_per_mtok": 1.3359
           },
           "nvidia-nim": {
             "tier": "free",
-            "wire": "nvidia/nemotron-3-ultra-550b-a55b",
-            "model": "baseten/nvidia-nemotron-3-ultra-550b-a55b",
-            "context_window": 202800,
+            "wire": "stepfun-ai/step-5-preview",
+            "model": "stepfun/step-5-preview",
+            "context_window": 1000000,
             "tool_call": true,
-            "output_per_mtok": 2.4
+            "output_per_mtok": 2.98895
           },
-          "百炼免费": {
+          "opencodego免费": {
             "tier": "free",
-            "wire": "kimi-k3.1-pro",
-            "model": "moonshotai/kimi-k3.1-pro",
-            "context_window": 1048576,
+            "wire": "grok-4.7",
+            "model": "azure/grok-4.7",
+            "context_window": 500000,
             "tool_call": true,
-            "output_per_mtok": 10.0
+            "output_per_mtok": 6.0
           },
-          "glm-plan": {
-            "tier": "unknown",
+          "火山引擎agentplan6198": {
+            "tier": "paid",
             "wire": "glm-5.3-flash",
             "model": "zhipuai/glm-5.3-flash",
             "context_window": 1000000,
@@ -227,14 +193,6 @@
             "tool_call": true,
             "output_per_mtok": 0.41831
           },
-          "deepseek": {
-            "tier": "paid",
-            "wire": "deepseek-flash",
-            "model": "deepseek/deepseek-flash",
-            "context_window": 1048576,
-            "tool_call": true,
-            "output_per_mtok": 0.6
-          },
           "opencodego": {
             "tier": "paid",
             "wire": "deepseek-v4.1-flash",
@@ -242,14 +200,6 @@
             "context_window": 1000000,
             "tool_call": true,
             "output_per_mtok": 1.19015
-          },
-          "火山引擎agentplan6198": {
-            "tier": "paid",
-            "wire": "glm-5.3",
-            "model": "alibaba-cn/glm-5.3",
-            "context_window": 1000000,
-            "tool_call": true,
-            "output_per_mtok": 3.851
           }
         }
       }
@@ -270,7 +220,10 @@
     }
   },
   "skipped": {
-    "unresolved_flagship": [],
+    "unresolved_flagship": [
+      "百炼免费",
+      "电信免费"
+    ],
     "no_tool_call": [],
     "small_context": []
   }

@@ -326,11 +326,6 @@
       "parser": "dom"
     },
     {
-      "vendor": "xai",
-      "url": "https://benchlm.ai/xai/api-pricing",
-      "parser": "dom"
-    },
-    {
       "vendor": "zai",
       "url": "https://docs.z.ai/guides/overview/pricing",
       "parser": "dom"

@@ -40,11 +40,10 @@
       ],
       "evidence": {
         "urls": [
-          "https://benchlm.ai/xai/api-pricing",
           "https://docs.x.ai/docs/models"
         ],
         "verified_at": "2026-11-28",
-        "notes": "docs.x.ai 被墙，价格经官方价镜像交叉核实；消费级 SuperGrok 订阅不含 API。"
+        "notes": "docs.x.ai 被墙，价格曾用官方价镜像 benchlm.ai 交叉核实（镜像已移出采集源，避免第三方定价页制造变更候选）；消费级 SuperGrok 订阅不含 API。"
       }
     }
   ],
