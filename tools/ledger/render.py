@@ -2,7 +2,7 @@
 """从账本渲染三份静态产物（设计文档 3.6 / 4 节接口表）：
 
     registry.json  模板同步：厂家/模型/额度快照（含活动 effective_tokens），带 schema_version + seq
-    intel.json     情报列表：活动 + 变更摘要（changelog 最近条目）
+    intel.json     情报列表：活动 + 变更摘要（changelog 最近条目）+ channels 摘要（渠道类型/档位价/免费机制）
     intel.xml      同一份 intel.json 的 RSS 版本
 
 约定：
@@ -79,6 +79,32 @@ def effective_tokens(vendor: dict, activity: dict) -> int | None:
     return base + activity["grant"]["tokens"]
 
 
+def channel_summaries(book: dict) -> list[dict]:
+    """channels 摘要（设计文档 5.4）：客户端据此提示新付费形态与免费政策变化。
+
+    只下发展示所需字段，不下发 base_url / models 等接入细节；
+    旧版客户端忽略该字段，向后兼容。
+    """
+    rows: list[dict] = []
+    for vendor in book["vendors"]:
+        vid = vendor.get("id")
+        for ch in vendor.get("channels") or []:
+            rows.append({
+                "vendor": vid,
+                "vendor_name": vendor.get("name") or vid,
+                "type": ch["type"],
+                "label": ch.get("label") or ch["type"],
+                "status": ch.get("status") or "active",
+                "plans": [
+                    {"name": p.get("name"), "price": p.get("price"),
+                     "currency": p.get("currency"), "period": p.get("period")}
+                    for p in ch.get("plans") or []
+                ],
+                "free_kind": (ch.get("free") or {}).get("kind") or "none",
+            })
+    return rows
+
+
 def render_registry(book: dict, seq: int) -> dict:
     payload = {
         "_generated": GENERATED_NOTE,
@@ -125,6 +151,7 @@ def render_intel(book: dict) -> dict:
         "generated_at": now_iso(),
         "activities": acts,
         "changes": book["changes"][-CHANGE_SUMMARY_LIMIT:],
+        "channels": channel_summaries(book),
     }
 
 
@@ -205,6 +232,15 @@ GOOD_VENDOR = {
     "auth": {"type": "bearer"},
     "free_quota": {"per_model": {"acme-lite": {"tokens": 1000000, "expires": None}}},
     "models": [{"id": "acme-lite", "tier": "free"}],
+    "channels": [{
+        "type": "token_plan", "label": "Token 包月", "tier": "paid",
+        "status": "active", "protocol": "openai",
+        "plans": [{"name": "轻量版", "price": 20, "currency": "CNY",
+                   "period": "month"}],
+        "free": {"kind": "one_time"},
+        "evidence": {"urls": ["https://acme.example/pricing"],
+                     "verified_at": "2026-11-27"},
+    }],
     "notes": "自测样例",
     "verified_at": "2026-11-27T12:00:00+08:00",
     "sources": ["https://acme.example/pricing"],
@@ -305,6 +341,21 @@ def _selftest() -> bool:
                root.tag == "rss"
                and len(root.findall("./channel/item"))
                == 1 + len(intel["changes"]))
+
+        # 7. channels 摘要（设计 5.4）：type/label/plans 价格/free.kind
+        summary = intel["channels"]
+        expect("intel 带 channels 摘要", len(summary) == 1)
+        ch = summary[0] if summary else {}
+        expect("摘要字段齐（vendor/type/label/status/free_kind）",
+               ch.get("vendor") == "acme" and ch.get("vendor_name") == "Acme AI"
+               and ch.get("type") == "token_plan" and ch.get("label") == "Token 包月"
+               and ch.get("status") == "active" and ch.get("free_kind") == "one_time")
+        expect("摘要带档位价格",
+               ch.get("plans") == [{"name": "轻量版", "price": 20,
+                                    "currency": "CNY", "period": "month"}])
+        expect("摘要不下发接入细节（base_url/models 等）",
+               set(ch) == {"vendor", "vendor_name", "type", "label",
+                           "status", "plans", "free_kind"})
 
     return ok
 

@@ -529,6 +529,7 @@ class CenterClient:
 
         撤回（T4.4）：status=retracted 的活动向已收到的客户端下发更正——
         本地消息标「已撤回」并移除操作入口；从未见过的直接下发更正说明。
+        channels 摘要（M4）：对比快照提示新付费形态 / 免费政策变化。
         """
         cursor = self._state.setdefault("intel_cursor", {"seen": []})
         seen = set(cursor.get("seen") or [])
@@ -550,7 +551,10 @@ class CenterClient:
             new_items.append(activity)
         if retracted:
             self._withdraw_intel(retracted)
-        if seen == set(cursor.get("seen") or []):
+        first_channels = "intel_channels" not in self._state
+        channel_items = self._channel_notifications(intel)
+        if not new_items and not channel_items and not retracted \
+                and not first_channels:
             return
         cursor["seen"] = list(seen)[-500:]
         webhook_status = None
@@ -566,8 +570,65 @@ class CenterClient:
             if webhook_url and self.get_webhook:
                 self._state["pending"][-1]["webhook"] = self._forward_webhook(
                     webhook_url, item)
+        self._state["pending"].extend(channel_items)
         self._state["pending"] = self._state["pending"][-MESSAGES_LIMIT:]
         self._save_state()
+
+    def _channel_notifications(self, intel: dict) -> list[dict]:
+        """intel.json 的 channels 摘要 → 消息（设计 5.4 / M4）。
+
+        首次同步只建基线不发消息；之后逐条对比快照：
+        ① 出现新的 active 渠道类型 → channel_new（提示某厂家新增了某种付费形态）；
+        ② free.kind 变化 → free_policy_changed（提示免费额度可能变化）。
+        价格/档位细节随 payload 下发，由 changelog 的 price_changed 补充。
+        """
+        first = "intel_channels" not in self._state
+        snapshot = self._state.setdefault("intel_channels", {})
+        incoming: dict[str, dict] = {}
+        for ch in intel.get("channels") or []:
+            if not isinstance(ch, dict):
+                continue
+            key = f"{ch.get('vendor')}:{ch.get('type')}"
+            if ch.get("vendor") and ch.get("type"):
+                incoming[key] = ch
+        items: list[dict] = []
+        for key, ch in incoming.items():
+            vendor = str(ch.get("vendor") or "")
+            vendor_name = str(ch.get("vendor_name") or vendor)
+            label = str(ch.get("label") or ch.get("type") or key)
+            kind_now = str(ch.get("free_kind") or "none")
+            prev = snapshot.get(key)
+            snapshot[key] = {"label": label, "free_kind": kind_now}
+            if first or str(ch.get("status") or "active") != "active":
+                continue
+            if prev is None:
+                plans = [p for p in ch.get("plans") or [] if isinstance(p, dict)]
+                price_line = "、".join(
+                    f"{p.get('name')} {p.get('currency')}{p.get('price')}"
+                    + (f"/{p.get('period')}" if p.get("period") else "")
+                    for p in plans) or "公开档位待核实"
+                items.append({
+                    "id": f"channel_new:{key}:{_now_iso()[:10]}",
+                    "kind": "channel_new", "vendor": vendor, "channel": label,
+                    "title": f"{vendor_name} 新增付费形态：{label}",
+                    "summary": f"{vendor_name} 出现新的渠道类型 {label}"
+                               f"（{ch.get('type')}），档位：{price_line}。"
+                               "确认官网后在渠道页添加。",
+                    "payload": {"channel": ch},
+                    "created_at": _now_iso(), "unread": True, "actionable": True,
+                })
+            elif str(prev.get("free_kind") or "none") != kind_now:
+                items.append({
+                    "id": f"free_policy:{key}:{_now_iso()[:10]}",
+                    "kind": "free_policy_changed", "vendor": vendor,
+                    "channel": label,
+                    "title": f"{vendor_name} 免费政策变化：{label}",
+                    "summary": f"{label} 免费机制 {prev.get('free_kind')} → "
+                               f"{kind_now}，免费额度可能变化，建议复核渠道额度。",
+                    "payload": {"channel": ch, "previous": prev},
+                    "created_at": _now_iso(), "unread": True, "actionable": True,
+                })
+        return items
 
     def _withdraw_intel(self, activities: list) -> None:
         """撤回下发（T4.4）：已收到的条目标「已撤回」+ 更正；从未见过的直接更正。"""

@@ -3235,6 +3235,8 @@ const MESSAGE_KINDS = {
   offline: '厂家下线',
   update: '新版本可用',
   notice: '通知',
+  channel_new: '新增付费形态',
+  free_policy_changed: '免费政策变化',
 };
 
 async function loadMessages() {
@@ -3280,6 +3282,7 @@ function renderMessages() {
           ${item.kind === 'vendor_new' ? '<button class="btn small" data-msg-action="apply" data-msg-id="' + esc(item.id) + '">添加渠道</button>' : ''}
           ${item.kind === 'preset_modified' ? '<button class="btn small" data-msg-action="apply" data-msg-id="' + esc(item.id) + '">采用新模板</button>' : ''}
           ${item.kind === 'channel_update' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
+          ${item.kind === 'channel_new' || item.kind === 'free_policy_changed' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
           ${item.kind === 'offline' ? '<button class="btn small" data-msg-action="apply" data-msg-id="' + esc(item.id) + '">标记已读</button>' : ''}
           <button class="btn small ghost" data-msg-action="dismiss" data-msg-id="' + esc(item.id) + '">忽略</button>
         </div>` : ''}
