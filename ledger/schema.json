@@ -184,7 +184,17 @@
             "properties": {
               "id": { "type": "string", "description": "上游真实模型 id，如 xing4.1-preview（实证口径，不抄文档笔误）" },
               "tier": { "enum": ["free", "paid", "preview"], "description": "免费/付费/预览，决定总览与推荐排序" },
-              "context": { "type": "integer", "minimum": 1, "description": "上下文长度；厂家未公布时省略" }
+              "context": { "type": "integer", "minimum": 1, "description": "上下文长度；厂家未公布时省略" },
+              "modalities": {
+                "type": "object",
+                "description": "模型模态，取自厂家 /models 接口或官网并在后台确认；厂家未公布时整个省略。网关据此判定能否接收图片类内容（input 含 image/pdf/audio/video 任一即可），省略的模型回退到随包快照或实况探测",
+                "required": ["input"],
+                "additionalProperties": false,
+                "properties": {
+                  "input": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "输入模态：text / image / pdf / audio / video" },
+                  "output": { "type": "array", "items": { "type": "string" }, "description": "输出模态；厂家未公布时省略" }
+                }
+              }
             }
           }
         },

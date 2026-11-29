@@ -173,6 +173,64 @@ def agent_score(registry_key: str) -> float | None:
     return _agent_score_map().get(_norm_base(registry_key))
 
 
+#: 输入模态里出现任一项即视为能接收图片类内容（视觉门禁同时守这几类）。
+VISION_INPUTS = ("image", "pdf", "audio", "video")
+
+# center 下发的 registry（验签后的 vendors[].models[].modalities）：
+# normalized model base → verdict。运营确认过的账本数据，优先于捆绑快照。
+_center_vision: dict[str, str] = {}
+_center_registry: dict | None = None
+
+
+def vision_verdict(inputs) -> str:
+    """输入模态列表 → "capable" / "text_only"。"""
+    return ("capable" if any(x in VISION_INPUTS for x in inputs or [])
+            else "text_only")
+
+
+def set_center_registry(registry: dict | None) -> None:
+    """装入 center 下发的 registry 载荷；None / 空表示没有 center 数据。"""
+    global _center_vision, _center_registry
+    _center_registry = registry if isinstance(registry, dict) else None
+    out: dict[str, str] = {}
+    for vendor in (registry or {}).get("vendors") or []:
+        if not isinstance(vendor, dict):
+            continue
+        for model in vendor.get("models") or []:
+            inputs = ((model or {}).get("modalities") or {}).get("input")
+            if not inputs:
+                continue
+            base = _norm_base(str(model.get("id") or ""))
+            verdict = vision_verdict(inputs)
+            if base not in out or verdict == "capable":
+                out[base] = verdict
+    _center_vision = out
+
+
+def vision_lookup(model_id: str) -> tuple[str | None, str]:
+    """模型能否看图：(verdict, 来源)。来源为 "center:<厂家>" / "bundled" / ""。
+
+    center 账本（运营确认）优先，其次是随包捆绑的 models.dev 快照；两处都没有
+    返回 (None, "")，只有这类小众 id 才走实况图片探测。
+    """
+    if not model_id:
+        return None, ""
+    base = _norm_base(model_id)
+    if base in _center_vision:
+        return _center_vision[base], _center_source(base)
+    verdict = _registry_vision_map().get(base)
+    return (verdict, "bundled") if verdict else (None, "")
+
+
+def _center_source(base: str) -> str:
+    vendors = (_center_registry or {}).get("vendors") or []
+    for vendor in vendors:
+        for model in (vendor or {}).get("models") or []:
+            if _norm_base(str(model.get("id") or "")) == base:
+                return "center:%s" % vendor.get("id")
+    return "center"
+
+
 @lru_cache(maxsize=1)
 def _registry_vision_map() -> dict[str, str]:
     """normalized model base → vision verdict from model-registry modalities.
@@ -191,7 +249,7 @@ def _registry_vision_map() -> dict[str, str]:
         inputs = (m.get("modalities") or {}).get("input") or []
         base = _norm_base(mid)
         if base not in out or out[base] != "capable":
-            if any(x in ("image", "pdf", "audio", "video") for x in inputs):
+            if vision_verdict(inputs) == "capable":
                 out[base] = "capable"
             elif base not in out:
                 out[base] = "text_only"
@@ -199,15 +257,13 @@ def _registry_vision_map() -> dict[str, str]:
 
 
 def registry_vision(model_id: str) -> str | None:
-    """Vision capability of one model from the bundled registry.
+    """Vision capability of one model, center registry first then bundled.
 
-    "capable" / "text_only", or None when the registry has no entry — niche
+    "capable" / "text_only", or None when neither has an entry — niche
     ids (电信 xing4.1-preview) fall through, and only those get a live
     image probe from the capability verification sweep.
     """
-    if not model_id:
-        return None
-    return _registry_vision_map().get(_norm_base(model_id))
+    return vision_lookup(model_id)[0]
 
 
 @lru_cache(maxsize=1)

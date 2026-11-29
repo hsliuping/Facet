@@ -327,7 +327,8 @@ class CenterClient:
 
     def __init__(self, settings_path, state_path, config_path=None,
                  get_raw=None, apply_config=None, get_webhook=None,
-                 version: str = "", log=None, sender=None) -> None:
+                 version: str = "", log=None, sender=None,
+                 on_registry=None) -> None:
         self.settings_path = Path(settings_path)
         self.state_path = Path(state_path)
         self.config_path = Path(config_path) if config_path else None
@@ -337,6 +338,7 @@ class CenterClient:
         self.version = str(version or "")
         self.log = log or (lambda text: None)
         self.sender = sender  # (request) -> response；测试注入用
+        self.on_registry = on_registry  # (已验签的 registry 载荷) -> None
         self._lock = threading.RLock()
         self._sync_lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -420,6 +422,7 @@ class CenterClient:
                 base + "/v1/registry.json", settings, summary)
             if registry_payload is not None:
                 self._merge_registry(registry_payload, summary)
+                self._deliver_registry(registry_payload)
         if settings["push_intel"]:
             intel_payload = self._fetch_signed(
                 base + "/v1/intel.json", settings, summary)
@@ -465,6 +468,19 @@ class CenterClient:
         cache["payload"] = payload
         cache["fetched_at"] = _now_iso()
         return payload
+
+    def cached_registry(self) -> dict | None:
+        """上次验签通过并缓存的 registry 载荷（启动时回填给视觉门禁）。"""
+        return self._cache.get("registry.json", {}).get("payload")
+
+    def _deliver_registry(self, registry: dict) -> None:
+        """把已验签的 registry 交给订阅方（模型模态等消费方）。"""
+        if not self.on_registry:
+            return
+        try:
+            self.on_registry(registry)
+        except Exception as exc:  # 订阅方出错不能拖垮同步
+            self.log(f"registry 交付失败：{exc!r}")
 
     def _merge_registry(self, registry: dict, summary: dict) -> None:
         """设计 5.2 合并规则：四类处理；用户改过的渠道任何情况下不被覆盖。"""

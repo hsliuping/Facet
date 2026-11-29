@@ -350,6 +350,26 @@ def _selftest() -> bool:
     # 正例：完整合法小账本
     expect("positive-full-ledger", {}, valid=True)
 
+    # 正例 2：模型带输入模态
+    with_mod = copy.deepcopy(GOOD_VENDOR)
+    with_mod["models"] = [{"id": "acme-lite", "tier": "free",
+                           "modalities": {"input": ["text", "image"],
+                                          "output": ["text"]}}]
+    expect("model-modalities",
+           {"vendors": {"acme": with_mod, "beta": GOOD_BETA}}, valid=True)
+
+    # 负例 10：模态缺 input / 带未知键
+    no_input = copy.deepcopy(GOOD_VENDOR)
+    no_input["models"] = [{"id": "acme-lite", "tier": "free",
+                           "modalities": {"output": ["text"]}}]
+    expect("model-modalities-no-input", {"vendors": {"acme": no_input}},
+           valid=False, needle="input")
+    unknown_mod = copy.deepcopy(GOOD_VENDOR)
+    unknown_mod["models"] = [{"id": "acme-lite", "tier": "free",
+                              "modalities": {"input": ["text"], "vision": True}}]
+    expect("model-modalities-unknown-key", {"vendors": {"acme": unknown_mod}},
+           valid=False, needle="vision")
+
     # 负例 1：厂家缺证据来源（schema required）
     vendor_no_sources = copy.deepcopy(GOOD_VENDOR)
     del vendor_no_sources["sources"]

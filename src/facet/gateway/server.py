@@ -1444,7 +1444,12 @@ class App:
                 get_webhook=lambda: self.subscription_settings,
                 version=__version__,
                 log=self._note_center,
+                on_registry=bench_mod.set_center_registry,
             )
+            # 上次同步验签过的 registry 先回填：重启后视觉门禁不必等下一轮同步
+            cached_registry = self.center.cached_registry()
+            if cached_registry:
+                bench_mod.set_center_registry(cached_registry)
         else:
             self.center = None
         self.audit = RequestLog(audit_file) if audit_file else None
@@ -4208,8 +4213,8 @@ class App:
 
         Every enabled channel WITHOUT a config vision mark gets its auto wire
         model's verdict into the capability store. Registry-first: a model
-        the bundled registry already describes (model-registry.json
-        modalities) is adopted verbatim and never re-probed — only niche ids
+        the center ledger (modalities.input) or the bundled registry already
+        describes is adopted verbatim and never re-probed — only niche ids
         missing from the registry (电信 xing4.1-preview) cost one tiny image
         probe, and their probe verdict is re-confirmed after 7 days. Config
         marks always win. Shares App.capability_verify_lock.
@@ -4239,14 +4244,17 @@ class App:
             for channel, wire in targets:
                 entry = snapshot.get(f"{channel.name}:{wire}") or {}
                 evidence = str(entry.get("evidence") or "")
+                verdict, source = bench_mod.vision_lookup(wire)
                 if evidence.startswith("registry:"):
-                    continue  # registry data is static; never re-probe
-                verdict = bench_mod.registry_vision(wire)
+                    # registry data is static; never re-probe. Re-adopt only
+                    # when the verdict flipped (center ledger corrected it).
+                    if entry.get("vision") == verdict:
+                        continue
                 if verdict:
                     registry_adopted += 1
                     self.capabilities.record(
                         channel.name, wire, verdict,
-                        f"registry: model-registry modalities")
+                        f"registry: {source}")
                 else:
                     if (time.time()
                             - float(entry.get("verified_at") or 0)) < 7 * 86400:
