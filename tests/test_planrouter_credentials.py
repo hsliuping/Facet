@@ -397,5 +397,81 @@ class RouteChannelDedupeTests(unittest.TestCase):
         self.assertEqual(openai_default["channels"], ["claude", "ark-free"])
 
 
+class ArkAccountCredentialsTests(unittest.TestCase):
+    """火山管理面 AK/SK 解析必须包含账号层（channel.account）。
+
+    Bug：控制台绑定厂家账号后（账号里已存 AK/SK），拉取模型仍报
+    「未配置 IAM AK/SK」——_ark_credentials 的凭据链漏了账号层，
+    只有渠道自带 creds / 厂家级 credentials / 环境变量三档。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.path = Path(self.tmp.name) / "router.json"
+        raw = base_config()
+        raw["accounts"] = [{
+            "id": "volc-main", "provider": "volcengine",
+            "label": "火山引擎方舟",
+            "credentials": {"VOLC_ACCESSKEY": "acc-ak",
+                            "VOLC_SECRETKEY": "acc-sk"},
+        }]
+        self.path.write_text(json.dumps(raw), encoding="utf-8")
+        self.app = App(parse_config(raw), config_path=self.path)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_bound_account_supplies_ak_sk(self):
+        ch = dict(self.app.raw["channels"][0])
+        ch["account"] = "volc-main"
+        got = self.app._ark_credentials(ch)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "acc-ak",
+                               "VOLC_SECRETKEY": "acc-sk"})
+
+    def test_own_creds_still_win_over_account(self):
+        ch = dict(self.app.raw["channels"][0])
+        ch["account"] = "volc-main"
+        ch["creds"] = {"VOLC_ACCESSKEY": "ch-ak", "VOLC_SECRETKEY": "ch-sk"}
+        got = self.app._ark_credentials(ch)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "ch-ak",
+                               "VOLC_SECRETKEY": "ch-sk"})
+
+    def test_draft_wins_over_account(self):
+        ch = dict(self.app.raw["channels"][0])
+        ch["account"] = "volc-main"
+        ch["credentials"] = {"volcengine": {
+            "VOLC_ACCESSKEY": "draft-ak", "VOLC_SECRETKEY": "draft-sk"}}
+        got = self.app._ark_credentials(ch)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "draft-ak",
+                               "VOLC_SECRETKEY": "draft-sk"})
+
+    def test_masked_draft_falls_through_to_account(self):
+        ch = dict(self.app.raw["channels"][0])
+        ch["account"] = "volc-main"
+        ch["credentials"] = {"volcengine": {
+            "VOLC_ACCESSKEY": "***", "VOLC_SECRETKEY": "***"}}
+        got = self.app._ark_credentials(ch)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "acc-ak",
+                               "VOLC_SECRETKEY": "acc-sk"})
+
+    def test_unknown_account_falls_back_to_vendor_slot(self):
+        ch = dict(self.app.raw["channels"][0])
+        ch["account"] = "no-such-account"
+        got = self.app._ark_credentials(ch)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "ak-plain",
+                               "VOLC_SECRETKEY": "sk-plain"})
+
+    def test_saved_channel_account_used_when_draft_omits_it(self):
+        """编辑器草稿不带 account 字段时，落盘渠道的绑定仍然生效。"""
+        self.app.apply_config(dict(self.app.raw))  # ensure saved channel has it
+        raw = dict(self.app.raw)
+        raw["channels"][0]["account"] = "volc-main"
+        self.app.apply_config(raw)
+        draft = {"name": "ark-free"}  # no account / creds keys
+        got = self.app._ark_credentials(draft)
+        self.assertEqual(got, {"VOLC_ACCESSKEY": "acc-ak",
+                               "VOLC_SECRETKEY": "acc-sk"})
+
+
 if __name__ == "__main__":
     unittest.main()

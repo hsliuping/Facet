@@ -3529,22 +3529,32 @@ class App:
     def _ark_credentials(self, channel: dict) -> dict[str, str]:
         """IAM AK/SK for the volcengine management plane.
 
-        Precedence mirrors the free-align injection: unsaved editor draft
-        (plain value or env:VAR) beats the channel's own bound creds
-        (channel = account), which beat the vendor-level config.credentials
-        slot, which beat the process environment.
+        Precedence mirrors _free_quota_credentials: unsaved editor draft
+        (plain value or env:VAR) beats the channel's own bound creds, which
+        beat the bound account's credentials (channel.account, the console
+        hint "绑定后管理面 AK/SK 取自账号"), which beat the vendor-level
+        config.credentials slot, which beat the process environment.
         """
         saved_vendor = (getattr(self.config, "credentials", None) or {}).get(
             "volcengine") or {}
         draft = (channel.get("credentials") or {}).get("volcengine") or {}
         own = (channel.get("creds") or {}) if isinstance(
             channel.get("creds"), dict) else {}
+        saved_ch: dict = {}
         if not own:
             saved_ch = next((c for c in self.raw.get("channels") or []
                              if isinstance(c, dict)
                              and c.get("name") == channel.get("name")), {})
             own = (saved_ch.get("creds") or {}) if isinstance(
                 saved_ch.get("creds"), dict) else {}
+        account_id = str(channel.get("account") or "").strip()
+        if not account_id:
+            account_id = str((saved_ch or {}).get("account") or "").strip()
+        account_creds: dict = {}
+        if account_id:
+            from .accounts import account_lookup
+            account_creds = (account_lookup(self.config, account_id) or {}).get(
+                "credentials") or {}
         out: dict[str, str] = {}
         for key in (ark_quota.AK_ENV, ark_quota.SK_ENV):
             value = str(draft.get(key) or "").strip()
@@ -3553,7 +3563,11 @@ class App:
             elif str(own.get(key) or "").strip() and str(own.get(key)) != "***":
                 value = resolve_secret(str(own.get(key)).strip()) or ""
             else:
-                value = str(saved_vendor.get(key) or "").strip()
+                value = str(account_creds.get(key) or "").strip()
+                if value and value != "***":
+                    value = resolve_secret(value) or ""
+                if not value:
+                    value = str(saved_vendor.get(key) or "").strip()
             if not value:
                 value = os.environ.get(key, "").strip()
             if value:
@@ -3583,7 +3597,8 @@ class App:
         if not ak or not sk:
             return {"ok": False, "name": name,
                     "error": "未配置 IAM AK/SK，无法拉取免费额度模型清单",
-                    "hint": ("在渠道编辑器填写并保存 IAM Access Key / Secret Key"
+                    "hint": ("在上方「所属账号」选择已存有 IAM AK/SK 的账号，"
+                             "或在渠道编辑器填写并保存 IAM Access Key / Secret Key"
                              "（或设置环境变量 VOLC_ACCESSKEY / VOLC_SECRETKEY）"
                              "后重试；免费渠道的映射以免费额度为准，"
                              "数据面全量清单不用于映射")}
