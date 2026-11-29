@@ -237,10 +237,10 @@
         "steps": [
           "用腾讯云主账号登录访问控制 → API 密钥管理 https://console.cloud.tencent.com/cam/capi，点「新建密钥」，得到 SecretId 与 SecretKey（保存后 SecretKey 只显示一次，立即复制保存）。",
           "如使用子账号：请在子账号上挂只读策略 QcloudTokenHubReadOnlyAccess（或自定义策略允许 tokenhub 的 DescribeModelList），查询免费模型清单只需只读权限，不要挂写权限。",
-          "把 SecretId、SecretKey 分别填入本渠道凭据区并保存（保存后回显 ***）。"
+          "把 SecretId、SecretKey 分别填入本渠道凭据区并保存（保存后回显 ***）；或在渠道编辑器的「所属账号」选择已存有 SecretId/SecretKey 的厂家账号——管理面凭据同样取自绑定的账号。"
         ],
         "permissions": "管理面凭据（SecretId/SecretKey）通过 TC3-HMAC-SHA256 签名调用 TokenHub 控制面 API DescribeModelList，用于拉取当前官方免费体验包覆盖的模型清单；只读即可，无需写权限。",
-        "note": "这里填的是腾讯云 API 密钥（访问控制 → API 密钥管理），不是 TokenHub 控制台创建的 Bearer API Key——后者只能调 /v1/chat/completions，无法签名管理面接口。未配置管理面凭据时，渠道拉取会回退到注册表内置的免费模型静态清单（跟随腾讯政策变化的实时清单需配置凭据）。"
+        "note": "这里填的是腾讯云 API 密钥（访问控制 → API 密钥管理），不是 TokenHub 控制台创建的 Bearer API Key——后者只能调 /v1/chat/completions，无法签名管理面接口。渠道凭据区留空、改在「所属账号」绑定已存密钥的厂家账号也可以：管理面凭据解析顺序为渠道凭据区 > 绑定账号 > 厂家级配置 > 环境变量。未配置管理面凭据时，渠道拉取会回退到注册表内置的免费模型静态清单（跟随腾讯政策变化的实时清单需配置凭据）。"
       },
       "modes": {
         "agent": {
