@@ -1156,6 +1156,17 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
             _json(h, 200, {"error": {"message": "center 客户端未启用"}})
         return True
 
+    if path == "/api/capability" and method == "GET":
+        # 能力库快照：渠道 × 模型 → 验真后的视觉能力。
+        caps = getattr(app, "capabilities", None)
+        _json(h, 200, {"entries": caps.snapshot() if caps else {}})
+        return True
+
+    if path == "/api/capability/verify" and method == "POST":
+        # 手动触发视觉能力验真（与定时 sweep 共用锁）。
+        _json(h, 200, app.run_capability_verify("manual"))
+        return True
+
     if path == "/api/center/installer" and method == "GET":
         # 安装包下载（设计 5.4）：验签通过才返回直链；无待下载版本或
         # 验签失败都如实回报 verified=False，绝不当成内部错误 500。

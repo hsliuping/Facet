@@ -7,6 +7,7 @@ can be validated before it is applied.
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -172,6 +173,125 @@ def _error_excerpt(raw: bytes) -> str:
     if isinstance(err, dict):
         return str(err.get("message") or err)[:300]
     return str(err or data.get("message") or data)[:300]
+
+
+# ---------- 视觉能力探测（capability.py 验真 sweep 使用） ----------
+
+def _solid_png(width: int, height: int, rgb: tuple[int, int, int]) -> bytes:
+    """纯 stdlib 生成纯色 PNG（验真用小色块图，不引 PIL 依赖）。"""
+    import struct
+    import zlib
+
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        piece = struct.pack(">I", len(data)) + tag + data
+        return piece + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    raw = b"".join(b"\x00" + bytes(rgb) * width for _ in range(height))
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+# 每次探测随机挑一种颜色，避免上游对固定请求做缓存作弊。
+VISION_COLORS = [
+    (("红色", "red"), (255, 0, 0)),
+    (("蓝色", "blue"), (0, 0, 255)),
+    (("绿色", "green"), (0, 128, 0)),
+]
+VISION_QUESTION = "这张图片的主色调是什么？只回答颜色名称。"
+# 推理型模型会先烧掉大量 token 再输出正文；太小会让 finish_reason=length
+# 的空正文被误判成「看不到图」。
+VISION_MAX_TOKENS = 800
+
+
+def probe_vision(raw, model: str | None = None,
+                 timeout: float = TEST_TIMEOUT) -> dict:
+    """发一条带小色块图的消息，探测渠道的视觉能力。
+
+    返回 {ok, name, model, status, content, reasoning, error, latency_ms}；
+    不改冷却/用量/审计，与 probe_channel 同样的独立性约束。
+    """
+    import random
+
+    fallback_name = str(raw.get("name") or "") if isinstance(raw, dict) else ""
+    try:
+        channel = validate_channel(raw)
+    except ValueError as exc:
+        return {"ok": False, "name": fallback_name, "error": str(exc)}
+    wire = pick_model(channel["models"], model)
+    if not wire:
+        return {"ok": False, "name": channel["name"],
+                "error": "没有可用的探测模型（auto 映射为 * 或占位值）"}
+
+    (expected, rgb) = random.choice(VISION_COLORS)
+    image_b64 = base64.b64encode(_solid_png(64, 64, rgb)).decode("ascii")
+    protocol = channel["protocol"]
+    if protocol == OPENAI:
+        content = [
+            {"type": "text", "text": VISION_QUESTION},
+            {"type": "image_url",
+             "image_url": {"url": "data:image/png;base64," + image_b64}},
+        ]
+    else:  # ANTHROPIC
+        content = [
+            {"type": "image", "source": {"type": "base64",
+                                         "media_type": "image/png",
+                                         "data": image_b64}},
+            {"type": "text", "text": VISION_QUESTION},
+        ]
+    payload = {"model": wire, "messages": [{"role": "user", "content": content}],
+               "max_tokens": VISION_MAX_TOKENS}
+    if protocol == OPENAI:
+        payload["stream"] = False
+
+    url = channel["base_url"] + upstream_path_for(
+        channel["base_url"], channel["upstream_path"], protocol)
+    headers = {"Content-Type": "application/json"}
+    if channel["api_key"]:
+        if protocol == OPENAI:
+            headers["Authorization"] = "Bearer " + channel["api_key"]
+        else:
+            headers["x-api-key"] = channel["api_key"]
+    if protocol == ANTHROPIC:
+        headers["anthropic-version"] = "2023-06-01"
+    apply_upstream_headers(headers, url, body=payload,
+                           api_key=channel["api_key"] or "")
+
+    result = {"ok": False, "name": channel["name"], "model": wire,
+              "expected": list(expected), "status": 0,
+              "content": "", "reasoning": "", "error": "", "latency_ms": 0}
+    started = time.monotonic()
+    try:
+        req = Request(url, data=json.dumps(payload).encode("utf-8"),
+                      headers=headers, method="POST")
+        with open_with_proxy(req, timeout, channel.get("proxy") or "") as resp:
+            raw_body = resp.read(65536)
+        result["latency_ms"] = round((time.monotonic() - started) * 1000)
+        try:
+            data = json.loads(raw_body)
+        except ValueError:
+            result["error"] = raw_body.decode("utf-8", "replace")[:300]
+            return result
+        if protocol == OPENAI:
+            choices = data.get("choices") or []
+            first = choices[0] if choices and isinstance(choices[0], dict) else {}
+            message = first.get("message") or {}
+            result["content"] = str(message.get("content") or "").strip()
+            result["reasoning"] = str(message.get("reasoning_content") or "").strip()
+        else:
+            blocks = data.get("content") or []
+            parts = [b.get("text") or "" for b in blocks if isinstance(b, dict)]
+            result["content"] = "\n".join(p for p in parts if p).strip()
+        result["status"] = resp.status
+        result["ok"] = True
+    except HTTPError as exc:
+        result["latency_ms"] = round((time.monotonic() - started) * 1000)
+        result["status"] = exc.code
+        result["error"] = _error_excerpt(exc.read(4096))
+    except (URLError, TimeoutError, OSError) as exc:
+        result["latency_ms"] = round((time.monotonic() - started) * 1000)
+        result["error"] = str(exc)[:200]
+    return result
 
 
 def probe_channel(raw, model: str | None = None,

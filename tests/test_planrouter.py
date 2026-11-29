@@ -651,6 +651,7 @@ class VisionRoutingTests(unittest.TestCase):
     def setUp(self):
         data = json.loads(json.dumps(BASE))
         data["channels"][0]["vision"] = False                 # plan-a: text-only
+        data["channels"][1]["vision"] = True                  # plan-b: declared capable
         data["channels"][2]["models"]["vision"] = "model-vl"  # free: extra mapping
         data["channels"][2]["vision_model"] = "model-vl"      # free: re-points images
         self.app = App(load_config(write_config(data)))

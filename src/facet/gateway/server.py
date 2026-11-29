@@ -31,6 +31,7 @@ from . import ui
 from . import maintenance as maint
 from . import dsh as dsh_mod
 from . import freealign as freealign_mod
+from . import capability as capability_mod
 from . import providers as providers_mod
 from . import facts as facts_mod
 from . import watch as watch_mod
@@ -60,7 +61,7 @@ from .. import __version__
 from .persistence import StatePersistence
 from .probe import (MAX_CHANNELS, TEST_TIMEOUT, is_embedding_model,
                     is_free_model, pick_model,
-                    pick_probe_model, probe_channel, probe_models)
+                    pick_probe_model, probe_channel, probe_models, probe_vision)
 from .quota import parse_quota, quota_exhaustion_wait
 from .report import build_member_costs, build_report
 from .responses import ResponsesAdapter, to_chat_request
@@ -195,6 +196,7 @@ PERSIST_KIND_LABELS = {
     "change_log": "变更事件 change-events.jsonl",
     "benchmark_override": "能力分覆盖 model-scores.override.json",
     "benchmark_refresh_log": "能力分刷新日志 benchmark_refresh.jsonl",
+    "capability": "能力验真 model-capabilities.json",
 }
 # Report logs grow one line per sweep; past this size they keep only the last
 # REPORT_LOG_KEEP lines (audit.jsonl rotates by bytes, usage.json by retention).
@@ -1019,6 +1021,28 @@ class FreeVerifyRunner(ScheduledTask):
                 f" · 无法判定 {report.get('inconclusive', 0)}")
 
 
+class CapabilityVerifyRunner(ScheduledTask):
+    """Scheduled vision-capability verification (capability.py).
+
+    The vision filter refuses unverified channels, so a channel that never
+    gets probed can never serve an image request — the sweep fills the
+    capability store shortly after startup and keeps it fresh. Runs once
+    after startup settles, then every defaults.capability_hours.
+    """
+
+    key = "capability"
+    label = "能力验真"
+    description = "给未标注视觉能力的渠道发图实测，能看图/纯文本写入能力库"
+    hours_key = "capability_hours"
+    FIRST_DELAY = 90.0
+
+    def run_once(self) -> str:
+        report = self.app.run_capability_verify("scheduled")
+        if report.get("busy"):
+            return "已有验真在运行，本次跳过"
+        return report.get("summary") or ""
+
+
 class WatchRunner(ScheduledTask):
     """Scheduled source watch (watch.py): observe upstream info sources.
 
@@ -1268,6 +1292,33 @@ class HealthProber:
                              f"，{len(targets) - recovered} 个仍在冷却")
 
 
+def vision_gate(candidates, capabilities) -> tuple[list, list]:
+    """Visual-request gate: config marks first, capability store otherwise.
+
+    Module-level so tests can drive it without a full App. Unmarked channels
+    must carry a "capable" verdict from the verification sweep; unknown ones
+    are skipped as capability_unverified (never assume vision from silence).
+    """
+    kept, skipped = [], []
+    for channel, wire in candidates:
+        unmarked = channel.vision is None and not channel.vision_model
+        if unmarked:
+            verdict = capabilities.verdict(channel.name, wire) if capabilities else None
+            if verdict == capability_mod.CAPABLE:
+                kept.append((channel, wire))
+            else:
+                skipped.append({"channel": channel.name, "wire_model": wire,
+                                "reason": ("capability_text_only" if verdict == capability_mod.TEXT_ONLY
+                                           else "capability_unverified")})
+            continue
+        if not channel_takes_images(channel, wire):
+            skipped.append({"channel": channel.name, "wire_model": wire,
+                            "reason": "channel_text_only"})
+            continue
+        kept.append((channel, wire))
+    return kept, skipped
+
+
 class App:
     def __init__(
         self,
@@ -1304,6 +1355,11 @@ class App:
             config = parse_config(self.raw)
         self.config = config
         self.store = StateStore(config)
+        # 能力库（capability.py）：视觉验真结果；路由的视觉门禁读它。
+        self.capabilities = capability_mod.CapabilityStore(
+            self.config_path.parent / "model-capabilities.json"
+            if self.config_path else None,
+            on_error=self._note_write_failure, on_ok=self._note_write_ok)
         self.subscriptions_path = Path(subscriptions_file) if subscriptions_file else None
         try:
             self.subscriptions = subs.load_file(self.subscriptions_path)
@@ -1438,6 +1494,8 @@ class App:
         self.free_verify_lock = SerialGate()
         # Same for the source-watch sweep (scheduled + button).
         self.watch_lock = SerialGate()
+        # Same for the capability verification sweep (scheduled + button).
+        self.capability_verify_lock = SerialGate()
         # Same for the public-benchmark refresh sweep (scheduled + button).
         self.benchmark_refresh_lock = SerialGate()
         # Verified maintenance-model queue (see maintenance.probe_maintenance_models).
@@ -1500,6 +1558,7 @@ class App:
         self.maintenance_runner = MaintenanceRunner(self)
         self.free_align_runner = FreeAlignRunner(self)
         self.free_verify_runner = FreeVerifyRunner(self)
+        self.capability_verify_runner = CapabilityVerifyRunner(self)
         self.watch_runner = WatchRunner(self)
         self.modelscope_checkin_runner = ModelScopeCheckinRunner(self)
         self.benchmark_refresh_runner = BenchmarkRefreshRunner(self)
@@ -1511,6 +1570,8 @@ class App:
             self.free_align_runner.start()
         if self.config.defaults.free_verify_hours:
             self.free_verify_runner.start()
+        if self.config.defaults.capability_hours:
+            self.capability_verify_runner.start()
         if self.config.defaults.watch_hours:
             self.watch_runner.start()
         if self.config.defaults.modelscope_checkin_hours:
@@ -1530,6 +1591,8 @@ class App:
             self.free_align_runner.stop()
         if self.free_verify_runner:
             self.free_verify_runner.stop()
+        if self.capability_verify_runner:
+            self.capability_verify_runner.stop()
         if self.watch_runner:
             self.watch_runner.stop()
         if self.modelscope_checkin_runner:
@@ -4119,6 +4182,81 @@ class App:
         finally:
             self.free_verify_lock.release()
 
+    def run_capability_verify(self, trigger: str = "manual") -> dict:
+        """Vision-capability verification sweep (capability.py + probe_vision).
+
+        Every enabled channel WITHOUT a config vision mark gets one tiny
+        solid-color image probe on its auto wire model; the judged verdict
+        lands in the capability store and gates vision routing. Verified
+        entries stay put (re-verified only after 7 days); config-marked
+        channels are never probed (the operator's word wins). Shares
+        App.capability_verify_lock with the console button.
+        """
+        if not self.capability_verify_lock.acquire():
+            return {"busy": True, "trigger": trigger, "checked": 0,
+                    "capable": 0, "text_only": 0, "unknown": 0, "results": []}
+        try:
+            targets = []
+            for channel in self.config.channels:
+                if not channel.enabled or not resolve_secret(channel.api_key):
+                    continue
+                if channel.vision is not None or channel.vision_model:
+                    continue  # config-declared: the operator's word wins
+                if channel.protocol not in (OPENAI, ANTHROPIC):
+                    continue
+                wire = dispatch_wire_model(channel)
+                if not wire or wire in (AUTO_MODEL, "*") \
+                        or "embed" in wire.lower():
+                    continue
+                entry = (self.capabilities.snapshot().get(
+                    f"{channel.name}:{wire}") or {})
+                if time.time() - float(entry.get("verified_at") or 0) < 7 * 86400:
+                    continue  # verified recently; leave it alone
+                targets.append((channel, wire))
+            results = []
+            counts = {capability_mod.CAPABLE: 0, capability_mod.TEXT_ONLY: 0,
+                      None: 0}
+            for channel, wire in targets:
+                raw = {
+                    "name": channel.name,
+                    "protocol": channel.protocol,
+                    "base_url": channel.base_url,
+                    "api_key": channel.api_key,
+                    "models": dict(channel.models) or {"auto": "*"},
+                    "upstream_path": channel.upstream_path,
+                    "proxy": channel.proxy,
+                }
+                probe = probe_vision(raw, wire, timeout=45.0)
+                verdict = capability_mod.judge_vision_probe(
+                    probe.get("expected") or [], probe.get("status") or 0,
+                    probe.get("content") or "", probe.get("reasoning") or "",
+                    probe.get("error") or "")
+                counts[verdict] = counts.get(verdict, 0) + 1
+                if verdict:
+                    self.capabilities.record(
+                        channel.name, wire, verdict,
+                        f"status={probe.get('status')} answer="
+                        f"{(probe.get('content') or probe.get('error') or '')[:80]}")
+                results.append({
+                    "channel": channel.name, "wire_model": wire,
+                    "status": probe.get("status"),
+                    "verdict": verdict or "unknown",
+                    "answer": (probe.get("content") or "")[:60],
+                    "error": (probe.get("error") or "")[:120],
+                })
+            report = {
+                "trigger": trigger, "checked": len(results),
+                "capable": counts[capability_mod.CAPABLE],
+                "text_only": counts[capability_mod.TEXT_ONLY],
+                "unknown": counts[None], "results": results,
+            }
+            report["summary"] = (
+                f"验真 {len(results)} 个渠道模型：能看图 {report['capable']}"
+                f" · 纯文本 {report['text_only']} · 无法判定 {report['unknown']}")
+            return report
+        finally:
+            self.capability_verify_lock.release()
+
     def run_change_watch(self, trigger: str = "manual") -> dict:
         """One source-watch sweep (watch.py): fetch, diff, record events.
 
@@ -4562,6 +4700,7 @@ class App:
         """The console's task list: cycle, latest outcome and next run."""
         runners = (self.catalog_refresher, self.maintenance_runner,
                    self.free_align_runner, self.free_verify_runner,
+                   self.capability_verify_runner,
                    self.watch_runner, self.modelscope_checkin_runner,
                    self.benchmark_refresh_runner)
         tasks = [runner.status() for runner in runners if runner]
@@ -5334,20 +5473,15 @@ class App:
     def _apply_vision_filter(self, candidates) -> tuple[list, list]:
         """Keep only channels that can take an image/document/audio request.
 
-        Capability is config-declared: `vision: false` excludes a channel,
-        `vision: [wire, ...]` restricts it to listed models, `vision_model`
-        implies capable (the wire was already re-pointed). Unmarked channels
-        stay in — an unconfigured gateway forwards as before, and the
-        upstream remains the final judge.
+        Config marks are the operator's word: `vision: false` excludes,
+        `vision: [wire, ...]` restricts, `vision_model`/`vision: true` include.
+        Unmarked channels must prove themselves through the capability store
+        (the verification sweep's image probe); an unverified channel never
+        takes an image request — a text-only model answering 200 with "I
+        cannot see images" gives the caller garbage with no failure signal.
         """
-        kept, skipped = [], []
-        for channel, wire in candidates:
-            if not channel_takes_images(channel, wire):
-                skipped.append({"channel": channel.name, "wire_model": wire,
-                                "reason": "channel_text_only"})
-                continue
-            kept.append((channel, wire))
-        return kept, skipped
+        return vision_gate(candidates,
+                           getattr(self, "capabilities", None))
 
     def compare_channel_rows(self) -> list[tuple[str, str, frozenset, bool]]:
         """Rows for the compare page's channel column, from the live config.

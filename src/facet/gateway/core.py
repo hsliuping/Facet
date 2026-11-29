@@ -617,6 +617,11 @@ class Defaults:
     # free channel's mappings are pinged, confirmed-dead ids get an expiring
     # label so routing stops calling them (manual button keeps working).
     free_verify_hours: int = 6
+    # 0 disables the capability verification sweep (capability.py): enabled
+    # channels without a config vision mark get one tiny image probe; the
+    # verdict gates vision routing — unverified channels never take image
+    # requests, so a text-only model cannot silently swallow them.
+    capability_hours: int = 6
     # 0 disables the source-watch sweep (watch.py): vendor registry docs /
     # models URLs, channel catalogs and subscription plan docs are re-fetched
     # and their model-set changes recorded as console change events. The
@@ -966,6 +971,7 @@ def parse_config(raw: dict) -> Config:
         maintenance_model=str(d.get("maintenance_model") or "").strip(),
         free_align_hours=float(d.get("free_align_hours", 0.5)),
         free_verify_hours=int(d.get("free_verify_hours", 6)),
+        capability_hours=int(d.get("capability_hours", 6)),
         watch_hours=int(d.get("watch_hours", 12)),
         modelscope_checkin_hours=int(d.get("modelscope_checkin_hours", 24)),
         usage_retention_days=int(d.get("usage_retention_days", 180)),
