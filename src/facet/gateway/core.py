@@ -785,6 +785,24 @@ def dispatch_wire_model(channel: Channel, requested: str = AUTO_MODEL) -> str | 
     return wildcard or None
 
 
+def _sibling_wire_model(channel: Channel, state, now: float) -> str | None:
+    """同渠道内未冷却的兄弟模型（默认 auto 模型被冻结时的替补）。
+
+    auto 模式下默认模型进入单模型冷却时，同渠道内换一个仍可用的模型，
+    而不是把整渠道跳过。点名（exact/fallback）绝不顶替；wildcard "*"
+    只是透传请求名，不是可路由模型；embedding 模型服务 /embeddings
+    而非 chat，不能顶替 chat 流量。
+    """
+    for value in dict.fromkeys(channel.models.values()):
+        if not value or value in ("*", AUTO_MODEL):
+            continue
+        if "embed" in value.lower():
+            continue
+        if state.model_available(now, value):
+            return value
+    return None
+
+
 # Message-part types that make a request multimodal: the OpenAI chat shapes
 # (image_url / input_image / file / audio) and the Anthropic block names
 # (image / document). Text parts are absent on purpose.
@@ -1724,13 +1742,21 @@ class StateStore:
                 if wire and self.states[name].model_available(now, wire):
                     scheduled.append((channel, wire))
                     detail[name] = f"wire={wire} queued"
-                elif wire:
-                    skipped.append(f"{name}({wire}:cooling)")
-                    detail[name] = (f"wire={wire} skip:model-cooling"
-                                    f"({_cooldown_left(self.states[name].model_cooldown_until.get(wire, 0.0), now)})")
                 else:
-                    skipped.append(f"{name}(no-wire)")
-                    detail[name] = "skip:no-wire"
+                    # 默认模型被冻结 → 同渠道内换一个未冷却的兄弟模型，
+                    # 而不是整渠道跳过（点名模式在上方 exact 分支，绝不顶替）。
+                    alt = (_sibling_wire_model(channel, self.states[name], now)
+                           if wire else None)
+                    if alt:
+                        scheduled.append((channel, alt))
+                        detail[name] = f"wire={alt} sibling-of {wire}(cooling)"
+                    elif wire:
+                        skipped.append(f"{name}({wire}:cooling)")
+                        detail[name] = (f"wire={wire} skip:model-cooling"
+                                        f"({_cooldown_left(self.states[name].model_cooldown_until.get(wire, 0.0), now)})")
+                    else:
+                        skipped.append(f"{name}(no-wire)")
+                        detail[name] = "skip:no-wire"
             if decision.mode == "agent":
                 for name, wire in (agent_candidates or ()):
                     channel = reachable.get(name)
