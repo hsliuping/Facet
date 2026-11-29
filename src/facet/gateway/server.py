@@ -144,6 +144,43 @@ def _docker_host_peers() -> set[str]:
     return peers
 
 
+def _internal_gate(h) -> tuple[int, str] | None:
+    """内部接口三重门禁：仅本机直连、拒绝代理头（nginx 反代会带
+    X-Forwarded-For，即使来源是 127.0.0.1 也说明不是本机应用直连）、
+    X-Internal-Token 常数时间比对。返回 (状态码, 错误文案) 表示拒绝，
+    None 表示放行。key 只存 router.json 一处，不复制到第二份文件。"""
+    peer = h.client_address[0] if h.client_address else ""
+    if (peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+            and peer not in _docker_host_peers()):
+        return 403, "loopback only"
+    if h.headers.get("X-Forwarded-For"):
+        return 403, "proxied request refused"
+    expected = os.environ.get("FACET_INTERNAL_TOKEN") or ""
+    provided = (h.headers.get("X-Internal-Token") or "").strip()
+    if not expected or not hmac.compare_digest(
+            expected.encode("utf-8"), provided.encode("utf-8")):
+        return 401, "bad internal token"
+    return None
+
+
+def _quota_payload(q) -> dict | None:
+    """FreeQuota → 结构化 dict（None → None），供内部额度接口输出。"""
+    if q is None:
+        return None
+    out: dict = {"period": q.period}
+    if q.tokens is not None:
+        out["tokens"] = q.tokens
+    if q.requests is not None:
+        out["requests"] = q.requests
+    if q.amount is not None:
+        out["amount"] = q.amount
+    if q.currency:
+        out["currency"] = q.currency
+    if q.expires is not None:
+        out["expires"] = q.expires.strftime("%Y-%m-%dT%H:%M:%S")
+    return out
+
+
 def _is_multimodal_embedding_input(value) -> bool:
     """内容对象数组（[{type:text/image_url,...}]）判定为多模态向量输入。"""
     return (isinstance(value, list) and bool(value)
@@ -5899,19 +5936,9 @@ class App:
         # 即使来源也是 127.0.0.1 也说明不是本机应用直连）、X-Internal-Token
         # 常数时间比对。key 全文只存 router.json 一处，不复制到第二份文件。
         if method == "GET" and path == "/internal/vendor-keys":
-            peer = h.client_address[0] if h.client_address else ""
-            if (peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
-                    and peer not in _docker_host_peers()):
-                _json(h, 403, {"error": "loopback only"})
-                return
-            if h.headers.get("X-Forwarded-For"):
-                _json(h, 403, {"error": "proxied request refused"})
-                return
-            expected = os.environ.get("FACET_INTERNAL_TOKEN") or ""
-            provided = (h.headers.get("X-Internal-Token") or "").strip()
-            if not expected or not hmac.compare_digest(
-                    expected.encode("utf-8"), provided.encode("utf-8")):
-                _json(h, 401, {"error": "bad internal token"})
+            denied = _internal_gate(h)
+            if denied:
+                _json(h, denied[0], {"error": denied[1]})
                 return
             keys: dict[str, str] = {}
             for channel in self.config.channels:
@@ -5921,6 +5948,29 @@ class App:
                 if key:
                     keys[channel.provider] = key
             _json(h, 200, {"keys": keys})
+            return
+        # 内部额度接口（center 额度基准走结构化来源）：同样的三重门禁
+        if method == "GET" and path == "/internal/quota":
+            denied = _internal_gate(h)
+            if denied:
+                _json(h, denied[0], {"error": denied[1]})
+                return
+            channels = []
+            for channel in self.config.channels:
+                if not channel.enabled:
+                    continue
+                model_quota = {
+                    model: _quota_payload(q)
+                    for model, q in (channel.model_quota or {}).items()
+                } or None
+                channels.append({
+                    "name": channel.name,
+                    "provider": channel.provider or "",
+                    "models": dict(channel.models or {}),
+                    "free_quota": _quota_payload(channel.free_quota),
+                    "model_quota": model_quota,
+                })
+            _json(h, 200, {"channels": channels})
             return
         if not self._authorized(h):
             _json(h, 401, {"error": {"message": "invalid gateway key"}})
