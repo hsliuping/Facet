@@ -316,6 +316,15 @@ def is_chat_model(model: str) -> bool:
     return not any(p in low for p in NON_CHAT_PATTERNS)
 
 
+def is_embedding_model(model) -> bool:
+    """全系统唯一的 embedding 模型识别口径：目录 id 含 embed 片段。
+
+    embeddings 路由按采集到的渠道目录发现向量后端（而非人工钉模型），
+    渠道卡片与运行状态页复用此判断，避免各入口口径分裂。
+    """
+    return "embed" in str(model or "").lower()
+
+
 # OpenRouter-style free variants end with ":free"; some vendors use "-free".
 FREE_ID_RE = re.compile(r"(:free|-free)$", re.IGNORECASE)
 

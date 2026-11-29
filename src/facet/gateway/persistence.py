@@ -35,8 +35,14 @@ def _snapshot(store, now: float) -> dict:
         key: [float(value[0]), float(value[1])]
         for key, value in getattr(store, "scores", {}).items()
     }
+    bindings = {
+        str(model): dict(entry)
+        for model, entry in getattr(store, "embedding_bindings", {}).items()
+        if isinstance(entry, dict)
+    }
     return {"saved_at": now, "channels": channels, "catalogs": catalogs,
-            "rr_cursor": rr_cursor, "scores": scores}
+            "rr_cursor": rr_cursor, "scores": scores,
+            "embedding_bindings": bindings}
 
 
 def capture(store, now: float | None = None) -> dict:
@@ -121,6 +127,21 @@ def restore(store, data: dict, now: float | None = None) -> int:
                 # treat it as just-recorded so upgrading never wipes history.
                 restored_scores[key] = [float(raw), float(now)]
         store.scores = restored_scores
+    if hasattr(store, "embedding_bindings"):
+        restored_bindings = {}
+        for model, entry in (data.get("embedding_bindings") or {}).items():
+            if not isinstance(model, str) or not isinstance(entry, dict):
+                continue
+            wire = str(entry.get("wire") or "")
+            if not wire:
+                continue
+            restored_bindings[model] = {
+                "channel": str(entry.get("channel") or ""),
+                "wire": wire,
+                "base_url": str(entry.get("base_url") or ""),
+                "since": float(entry.get("since") or now),
+            }
+        store.embedding_bindings = restored_bindings
     return restored
 
 
@@ -198,4 +219,5 @@ class StatePersistence:
         return {"channels": snapshot.get("channels", {}),
                 "catalogs": snapshot.get("catalogs", {}),
                 "rr_cursor": snapshot.get("rr_cursor", {}),
-                "scores": snapshot.get("scores", {})}
+                "scores": snapshot.get("scores", {}),
+                "embedding_bindings": snapshot.get("embedding_bindings", {})}

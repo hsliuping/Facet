@@ -907,6 +907,23 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
                            "error": {"message": f"渠道不存在：{name}"}})
         return True
 
+    if path == "/api/embeddings/bindings" and method == "GET":
+        _json(h, 200, app.embedding_bindings_payload())
+        return True
+
+    if path == "/api/embeddings/rebind" and method == "POST":
+        try:
+            incoming = json.loads(raw) if raw else {}
+        except ValueError:
+            incoming = {}
+        model = incoming.get("model") if isinstance(incoming, dict) else None
+        if not isinstance(model, str) or not model:
+            _json(h, 400, {"error": {"message": "model is required"}})
+            return True
+        previous = app.rebind_embedding(model)
+        _json(h, 200, {"ok": True, "model": model, "previous": previous})
+        return True
+
     if path == "/api/score/reset" and method == "POST":
         incoming = {}
         if raw:

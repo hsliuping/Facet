@@ -58,7 +58,8 @@ from .notifier import ReminderService
 from .center import CenterClient
 from .. import __version__
 from .persistence import StatePersistence
-from .probe import (MAX_CHANNELS, TEST_TIMEOUT, is_free_model, pick_model,
+from .probe import (MAX_CHANNELS, TEST_TIMEOUT, is_embedding_model,
+                    is_free_model, pick_model,
                     pick_probe_model, probe_channel, probe_models)
 from .quota import parse_quota, quota_exhaustion_wait
 from .report import build_member_costs, build_report
@@ -119,6 +120,39 @@ def _account_scoped_failure(quota: bool, low: str, channel) -> bool:
             and not any(marker in low for marker in ACCOUNT_BALANCE_MARKERS)):
         return False
     return any(marker in low for marker in ACCOUNT_SCOPED_MARKERS)
+
+
+def _is_multimodal_embedding_input(value) -> bool:
+    """内容对象数组（[{type:text/image_url,...}]）判定为多模态向量输入。"""
+    return (isinstance(value, list) and bool(value)
+            and all(isinstance(item, dict) for item in value))
+
+
+def _normalize_multimodal_embedding(data: bytes):
+    """方舟 /embeddings/multimodal 把 data 返回成对象，归一化为 OpenAI 数组。
+
+    识别不出预期结构时返回 None，调用方原样透传上游响应。
+    """
+    try:
+        body = json.loads(data)
+    except ValueError:
+        return None
+    if not isinstance(body, dict):
+        return None
+    items = body.get("data")
+    if isinstance(items, dict):
+        items = [items]
+    if not isinstance(items, list) or not items:
+        return None
+    body["data"] = [
+        item if isinstance(item, dict) else {"embedding": item}
+        for item in items
+    ]
+    for index, item in enumerate(body["data"]):
+        item.setdefault("index", index)
+        item.setdefault("object", "embedding")
+    body.setdefault("object", "list")
+    return json.dumps(body, ensure_ascii=False).encode("utf-8")
 
 
 # A channel failing this many times in a row (no success in between) deserves
@@ -3056,7 +3090,21 @@ class App:
             state.half_open = False
             state.last_error = ""
             state.quota = {}
+            # 模型级冷却（404 not-found / 按模型额度）一并清除，否则控制台的
+            # 「解除冷却」按了之后 auto 模型仍被跳过，用户无从恢复。
+            state.model_cooldown_until.clear()
             return True
+
+    def embedding_bindings_payload(self) -> dict:
+        with self.store.lock:
+            bindings = {model: dict(entry)
+                        for model, entry in self.store.embedding_bindings.items()}
+        return {"bindings": bindings}
+
+    def rebind_embedding(self, model: str) -> dict | None:
+        """解除 模型名 -> (渠道, wire, 服务商) 的绑定，下次成功请求重新绑定。"""
+        with self.store.lock:
+            return self.store.embedding_bindings.pop(model, None)
 
     def reset_scores(self, channel: str | None = None,
                      wire: str | None = None) -> int:
@@ -5039,6 +5087,52 @@ class App:
         return {"ok": True, "imported": imported, "skipped": skipped,
                 "warnings": warnings}
 
+    def _embedding_candidates(self, requested: str, blocked) -> list:
+        """采集驱动的向量后端发现：不靠人工映射钉模型。
+
+        渠道目录（catalog 采集）里声明了 embedding 模型的渠道即可服务
+        /v1/embeddings：请求名与目录精确同名时用原名；否则该渠道贡献其
+        「主 embedding 模型」（排序后第一个），并把实际落点记入绑定。免费
+        渠道优先、priority 次之，保证同样的采集结果有确定性的落点顺序。
+        显式 models 映射仍然优先——那是运维有意的声明。
+        """
+        exact, capable = [], []
+        for channel in self.config.channels:
+            if not channel.enabled or channel.name in blocked:
+                continue
+            catalog = ((self.store.catalogs.get(channel.name) or {})
+                       .get("models")) or []
+            wire = channel.models.get(requested)
+            if wire and wire != "*":
+                exact.append((channel, wire))
+            elif requested in catalog:
+                exact.append((channel, requested))
+            emb = sorted(m for m in catalog if is_embedding_model(m))
+            if emb:
+                capable.append((channel, emb))
+        free_first = lambda item: (item[0].tier != "free",
+                                   item[0].priority, item[0].name)
+        exact.sort(key=free_first)
+        capable.sort(key=free_first)
+        # 点名模型绝不被替换：请求名在任何渠道目录里精确存在（或显式映射）
+        # 时，只允许这些渠道用同名模型服务，全部失败就 503——不同 embedding
+        # 模型的向量空间不可比，静默换模型会污染已有向量库。只有请求名是
+        # 别名（facet-embedding）或任何目录都没收录时才走主模型发现。
+        if exact:
+            return exact
+        return [(channel, emb[0]) for channel, emb in capable]
+
+    def _embedding_report_names(self, requested: str) -> list:
+        """503 诊断：参与向量发现的所有渠道名（含停用/冷却中的）。"""
+        names = []
+        for channel in self.config.channels:
+            catalog = ((self.store.catalogs.get(channel.name) or {})
+                       .get("models")) or []
+            if (requested in channel.models or requested in catalog
+                    or any(is_embedding_model(m) for m in catalog)):
+                names.append(channel.name)
+        return names
+
     def _apply_catalog_filter(self, candidates, decision) -> tuple[list, list]:
         """Soft validation of candidates against recorded upstream catalogs.
 
@@ -5053,6 +5147,14 @@ class App:
             return candidates, []
         kept, skipped = [], []
         for channel, wire in candidates:
+            # 渠道显式声明的映射是运维的决定，目录里没有不代表不可用：厂商的
+            # /models 常不列 embedding 模型（百炼 compatible-mode 的 /models
+            # 只列 qwen3.7-text-embedding*，text-embedding-v3 仍可正常调用），
+            # 硬拿目录软校验会把显式接入的向量模型挡在 503。
+            if (decision.mode == "exact"
+                    and channel.models.get(decision.requested) == wire):
+                kept.append((channel, wire))
+                continue
             models = (self.store.catalogs.get(channel.name) or {}).get("models") or []
             if models and wire not in models:
                 skipped.append({"channel": channel.name, "wire_model": wire,
@@ -5312,6 +5414,17 @@ class App:
             "channels": channels,
             "routes": {key: list(route.channels) for key, route in self.config.routes.items()},
             "model_states": self.model_states(),
+            "embedding_bindings": self.embedding_bindings_payload()["bindings"],
+            "embedding_catalog": {
+                channel.name: sorted(m for m in
+                                     (((self.store.catalogs.get(channel.name) or {})
+                                       .get("models")) or [])
+                                     if is_embedding_model(m))
+                for channel in self.config.channels
+                if any(is_embedding_model(m) for m in
+                       (((self.store.catalogs.get(channel.name) or {})
+                         .get("models")) or []))
+            },
             "sticky_sessions": snap["sticky_sessions"],
             "listen": {"host": self.config.listen.host, "port": self.config.listen.port,
                        "admin_key_set": bool(self.config.listen.admin_key)},
@@ -5713,6 +5826,16 @@ class App:
         decision = resolve_model(
             self.config, OPENAI, requested_model, h.headers.get("X-Route"), blocked,
         )
+        # embeddings 请求不能像聊天那样 fallback 到 default 链：客户端常用的
+        # text-embedding-3-small / text-embedding-v3 往往不在任何渠道映射里，
+        # 内部调度会拿各渠道的聊天模型去撞 /v1/embeddings 收 404，并把 24h
+        # 的 not-found 冷却打在聊天模型上（曾把电信免费的 auto 模型冷却一整天，
+        # facet-auto 随之完全跳过该渠道）。未精确命中时固定改走 embedding 链；
+        # 显式模型名仍由全局精确匹配直接命中。
+        if decision.mode == "fallback" and decision.hint != "embedding":
+            decision = resolve_model(
+                self.config, OPENAI, requested_model, "embedding", blocked,
+            )
         audit = _audit_headers(decision)
         log_base = {
             "api": "embeddings",
@@ -5738,13 +5861,9 @@ class App:
             }, audit)
             return
 
-        candidates, _ = self.store.pick(
-            OPENAI, decision.hint, decision.exposed, None,
-            decision=decision, blocked=blocked,
-            agent_candidates=None,
-        )
-        candidates = [(channel, wire) for channel, wire in candidates
-                      if channel.name not in blocked]
+        # 向量后端不走路由链、不靠人工映射：按采集到的渠道目录发现
+        # embedding 模型（显式 models 映射仍然优先）。
+        candidates = self._embedding_candidates(decision.requested, blocked)
 
         # Embeddings are text-only; no vision filtering needed.
         candidates, catalog_skipped = self._apply_catalog_filter(candidates, decision)
@@ -5753,11 +5872,66 @@ class App:
         candidates, budget_skipped = self._apply_paid_budget_filter(candidates)
         catalog_skipped = list(catalog_skipped) + dead_skipped
 
+        # 向量空间一致性：显式 maps 映射声明了 exposed→wire 的，同一请求只允许
+        # 在 wire 相同的渠道之间 failover（点名模型绝不被别的模型顶替）。目录
+        # 发现模式（别名）首次成功即写入绑定，之后由下面的漂移守卫保证向量
+        # 空间不静默切换。
+        explicit = any(channel.models.get(decision.requested) == wire
+                       for channel, wire in candidates)
+        if candidates and explicit:
+            pinned_wire = candidates[0][1]
+            candidates = [(c, w) for c, w in candidates if w == pinned_wire]
+
+        # 漂移守卫：该请求模型名已有绑定（wire+服务商）。未显式确认重绑时，
+        # 只允许绑定组合继续服务；组合变了就 409，把「静默换模型」变成响亮
+        # 报错，避免旧向量库被悄悄污染。
+        rebuild = (h.headers.get("X-Embedding-Rebuild") or "").strip().lower() in (
+            "1", "true", "yes")
+        binding = self.store.embedding_bindings.get(decision.requested)
+        if candidates and binding:
+            bound_pair = (str(binding.get("wire") or ""),
+                          str(binding.get("base_url") or ""))
+            preferred = [(c, w) for c, w in candidates
+                         if (w, c.base_url) == bound_pair]
+            rest = [(c, w) for c, w in candidates
+                    if (w, c.base_url) != bound_pair]
+            if rebuild:
+                candidates = preferred + rest
+            elif preferred:
+                candidates = preferred
+            else:
+                primary_channel, primary_wire = candidates[0]
+                self.log_request(**log_base, status="embedding_drift",
+                                 http_status=409, attempt=0)
+                _json(h, 409, {
+                    "error": {
+                        "message": (
+                            "embedding binding changed: '%s' was served by %s "
+                            "(%s @ %s); this request would use %s (%s @ %s). "
+                            "Vectors from the two pairs are not comparable."
+                            % (decision.requested, binding.get("channel"),
+                               binding.get("wire"), binding.get("base_url"),
+                               primary_channel.name, primary_wire,
+                               primary_channel.base_url)),
+                        "model": decision.requested,
+                        "bound": {"channel": binding.get("channel"),
+                                  "wire": binding.get("wire"),
+                                  "base_url": binding.get("base_url"),
+                                  "since": binding.get("since")},
+                        "candidate": {"channel": primary_channel.name,
+                                      "wire": primary_wire,
+                                      "base_url": primary_channel.base_url},
+                        "hint": ("send header X-Embedding-Rebuild: 1 to accept the "
+                                 "new binding (then rebuild your vector store), or "
+                                 "POST /api/embeddings/rebind from the console"),
+                    },
+                }, audit)
+                return
+
         if not candidates:
             self.log_request(**log_base, status="no_candidate", http_status=503, attempt=0)
-            route = self.config.route(OPENAI, decision.hint)
             status_map: dict[str, str] = {}
-            for name in _status_channels(decision, route):
+            for name in self._embedding_report_names(decision.requested):
                 channel = self.config.channel(name)
                 if channel is None:
                     status_map[name] = "missing"
@@ -5797,13 +5971,16 @@ class App:
         attempt = 0
         failures: list[dict] = []
         queue = list(candidates[: self.config.defaults.max_failover + 1])
-        swapped: set[str] = set()
         while queue:
             channel, wire = queue.pop(0)
             for try_no in range(self.config.defaults.network_retries + 1):
                 now = time.time()
                 with self.store.lock:
                     ok, why = self.store.states[channel.name].available(now, channel.rate)
+                    if ok and not self.store.states[channel.name].model_available(now, wire):
+                        # 该 wire 处于 not-found/按模型额度冷却：换下一个候选，
+                        # 而不是明知必败仍打上游。
+                        ok, why = False, "model_cooling:" + wire
                     if not ok:
                         failures.append({"channel": channel.name, "reason": why})
                         break
@@ -5817,6 +5994,19 @@ class App:
                     "billing": self._billing_label(channel),
                 }
                 if error is None:
+                    with self.store.lock:
+                        prior = self.store.embedding_bindings.get(decision.requested)
+                        keep_since = bool(
+                            prior and not rebuild
+                            and (prior.get("wire"), prior.get("base_url"))
+                            == (wire, channel.base_url))
+                        self.store.embedding_bindings[decision.requested] = {
+                            "channel": channel.name,
+                            "wire": wire,
+                            "base_url": channel.base_url,
+                            "since": (prior.get("since") or time.time())
+                                     if keep_since else time.time(),
+                        }
                     self.log_request(**entry, status="ok", http_status=200,
                                      tokens=0)  # embeddings usage not tracked yet
                     return
@@ -5825,7 +6015,10 @@ class App:
                 entry["reason"] = reason
                 self.log_request(
                     **entry,
-                    status="network_error" if reason.startswith("transient_") else "upstream_error",
+                    status=("network_error"
+                           if reason.startswith("transient_")
+                           and not reason.startswith("transient_http_")
+                           else "upstream_error"),
                     http_status=error[0], cooldown_seconds=round(error[2], 1),
                 )
                 attempt += 1
@@ -5836,9 +6029,7 @@ class App:
                     "cooldown_seconds": round(error[2], 1),
                 })
                 if reason != "transient_network":
-                    spare = self._spare_after_failure(channel, wire, decision, swapped)
-                    if spare:
-                        queue.insert(0, (channel, spare))
+                    # embeddings 不做「换个 wire 模型再试」：换模型=换向量空间。
                     break
 
         _json(h, 503, {
@@ -5861,6 +6052,11 @@ class App:
             payload["user"] = body["user"]
 
         upstream_path = upstream_path_for(channel.base_url, channel.upstream_path, OPENAI, endpoint="embeddings")
+        multimodal = _is_multimodal_embedding_input(payload.get("input"))
+        if multimodal:
+            # 方舟把多模态向量化（图片/内容对象输入）放在专用路径上：标准
+            # /embeddings 只收字符串，对象输入直接 400。
+            upstream_path += "/multimodal"
         headers = {"Content-Type": "application/json"}
         if channel.api_key:
             headers["Authorization"] = f"Bearer {channel.api_key}"
@@ -5931,7 +6127,8 @@ class App:
         else:
             try:
                 with resp:
-                    return self._relay_embeddings(h, resp, channel, wire, attempt, audit)
+                    return self._relay_embeddings(h, resp, channel, wire, attempt, audit,
+                                                  multimodal)
             except (BrokenPipeError, ConnectionResetError):
                 with self.store.lock:
                     self.store.states[channel.name].mark_success(0, time.time(), wire)
@@ -5942,7 +6139,8 @@ class App:
                     self.store.states[channel.name].last_error = str(exc)[:300]
                 return None
 
-    def _relay_embeddings(self, h, resp, channel, wire, attempt, audit):
+    def _relay_embeddings(self, h, resp, channel, wire, attempt, audit,
+                          multimodal: bool = False):
         """Relay successful embeddings response to client."""
         extra = {
             **dict(audit or {}),
@@ -5950,6 +6148,12 @@ class App:
             "X-Failover-Count": str(attempt),
         }
         data = resp.read()
+        if multimodal:
+            # 方舟 multimodal 返回 data 为对象（{"embedding": [...]}），
+            # 归一化成 OpenAI 客户端期待的数组格式。
+            normalized = _normalize_multimodal_embedding(data)
+            if normalized is not None:
+                data = normalized
         h.send_response(200)
         h.send_header("Content-Type", resp.headers.get("Content-Type") or "application/json")
         h.send_header("Content-Length", str(len(data)))
@@ -6108,7 +6312,10 @@ class App:
                 entry["reason"] = reason
                 self.log_request(
                     **entry,
-                    status="network_error" if reason.startswith("transient_") else "upstream_error",
+                    status=("network_error"
+                           if reason.startswith("transient_")
+                           and not reason.startswith("transient_http_")
+                           else "upstream_error"),
                     http_status=error[0], cooldown_seconds=round(error[2], 1),
                 )
                 attempt += 1
@@ -6423,7 +6630,10 @@ class App:
                 entry["reason"] = reason
                 self.log_request(
                     **entry,
-                    status="network_error" if reason.startswith("transient_") else "upstream_error",
+                    status=("network_error"
+                           if reason.startswith("transient_")
+                           and not reason.startswith("transient_http_")
+                           else "upstream_error"),
                     http_status=error[0], cooldown_seconds=round(error[2], 1),
                 )
                 attempt += 1
@@ -6766,7 +6976,10 @@ class App:
                 entry["reason"] = reason
                 self.log_request(
                     **entry,
-                    status="network_error" if reason.startswith("transient_") else "upstream_error",
+                    status=("network_error"
+                           if reason.startswith("transient_")
+                           and not reason.startswith("transient_http_")
+                           else "upstream_error"),
                     http_status=error[0], cooldown_seconds=round(error[2], 1),
                 )
                 attempt += 1
@@ -7270,7 +7483,10 @@ class App:
                 entry["reason"] = reason
                 self.log_request(
                     **entry,
-                    status="network_error" if reason.startswith("transient_") else "upstream_error",
+                    status=("network_error"
+                           if reason.startswith("transient_")
+                           and not reason.startswith("transient_http_")
+                           else "upstream_error"),
                     http_status=error[0], cooldown_seconds=round(error[2], 1),
                 )
                 attempt += 1

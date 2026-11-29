@@ -714,6 +714,8 @@ function channelCard(c, i) {
       <span class="switch ${c.enabled === false ? 'off' : ''}">${c.enabled === false ? '已停用' : '启用'}</span>
       ${cooling ? `<span class="tag cooling">冷却中 · 剩 ${Math.max(1, Math.ceil((st.cooling_seconds || 0) / 60))} 分钟</span>`
         : (c.enabled !== false && st && st.configured === false ? '<span class="tag warn" title="该渠道还没有可用的密钥/凭据，被调度到时会失败；在「编辑」里填好 Key 后此标记消失">未配置</span>' : '')}
+      ${(Object.entries(st?.model_cooldowns || {}).filter(([, s]) => s > 0).map(([w, s]) =>
+        `<span class="tag cooling" title="该模型处于 not-found/按模型额度冷却中，auto/facet 请求会跳过它；点「解除冷却」可立即恢复">模型冷却 ${esc(w)} · 剩 ${fmtDur(s)}</span>`).join(''))}
       <span class="row-actions">
         <button class="btn small" data-action="edit" data-index="${i}">编辑</button>
         <button class="btn small ghost" data-action="duplicate" data-name="${esc(c.name)}">复制</button>
@@ -1079,10 +1081,17 @@ function renderStatus() {
     const quotaLow = q.exhausted || (q.ratio !== null && q.ratio !== undefined && q.ratio <= 0.15);
     const total = Math.max(c.cooldown_minutes * 60, c.cooling_seconds, 1);
     const pct = Math.min(100, (c.cooling_seconds / total) * 100);
-    const remain = c.cooling
-      ? `${Math.ceil(c.cooling_seconds / 60)} 分钟<div class="bar"><span style="width:${pct}%"></span></div>` : '—';
+    const modelCds = Object.entries(c.model_cooldowns || {}).filter(([, secs]) => secs > 0)
+      .map(([wire, secs]) => `<span class="sub-note">模型 ${esc(wire)} 剩 ${fmtDur(secs)}</span>`).join('<br>');
+    const remain = (c.cooling
+      ? `${Math.ceil(c.cooling_seconds / 60)} 分钟<div class="bar"><span style="width:${pct}%"></span></div>` : '—')
+      + (modelCds ? `<br>${modelCds}` : '');
+    const embCatalog = s.embedding_catalog || {};
+    const embModels = embCatalog[c.name] || [];
+    const embBadge = embModels.length
+      ? `<span class="tag mixed" title="采集到的 embedding 模型：${esc(embModels.join(', '))}">向量采集 ×${embModels.length}</span>` : '';
     return `<tr>
-      <td><span class="dot ${kind}"></span><strong>${esc(c.name)}</strong> ${channelTierBadge(c.name, c.tier)}<br><span class="pill ${esc(c.protocol)}">${esc(c.protocol)}</span></td>
+      <td><span class="dot ${kind}"></span><strong>${esc(c.name)}</strong> ${channelTierBadge(c.name, c.tier)}${embBadge}<br><span class="pill ${esc(c.protocol)}">${esc(c.protocol)}</span></td>
       <td>${label}${reason ? '<br><small>' + esc(reason) + '</small>' : ''}${quotaText ? `<br><span class="sub-note ${quotaLow ? 'quota-low' : ''}">${esc(quotaText)}</span>` : ''}</td>
       <td>${remain}</td>
       <td>${Number(c.total_requests).toLocaleString()} / ${Number(c.served_requests).toLocaleString()} / ${Number(c.failed_requests).toLocaleString()}</td>
@@ -1091,7 +1100,15 @@ function renderStatus() {
       <td><span class="err" title="${esc(c.last_error)}">${esc(c.last_error) || '—'}</span></td>
       <td><button class="btn small ghost" data-action="reset" data-name="${esc(c.name)}">解除冷却</button></td>
     </tr>`;
-  }).join('');
+  }).join('') + (() => {
+    const binds = Object.entries(s.embedding_bindings || {});
+    if (!binds.length) return '';
+    return `<tr><td colspan="8"><strong>Embedding 绑定</strong><br>${binds.map(([model, b]) =>
+      `<span class="sub-note">${esc(model)} → ${esc(b.channel || '')} / ${esc(b.wire || '')} @ ${esc(b.base_url || '')}`
+      + `${b.since ? '（自 ' + new Date(b.since * 1000).toLocaleString() + '）' : ''}</span> `
+      + `<button class="btn small ghost" data-action="rebind-embedding" data-model="${esc(model)}">重绑</button>`).join('<br>')}`
+      + `<br><small>embeddings 换模型或服务商会让旧向量不可比；重绑后需要重建向量库。</small></td></tr>`;
+  })();
 }
 
 function todayISO() {
@@ -3540,7 +3557,15 @@ function renderBrandList() {
   $('brand-list').innerHTML = names.length ? names.map((name) => {
     const st = brandPanelState(name);
     const route = brandRouteOf(name);
-    const landing = currentLanding(route);
+    // embeddings 不走路由链：链为空是设计而非故障，落点由采集目录决定。
+    const landing = (branded[name] === 'embedding' && route && !expandedChain(route).length)
+      ? { cls: 'active', text: '采集驱动' }
+      : currentLanding(route);
+    const embCatalog = state.snapshot?.embedding_catalog || {};
+    const embCount = Object.keys(embCatalog).length;
+    const embTag = branded[name] === 'embedding'
+      ? `<span class="tag mixed" title="embeddings 后端不按路由链选渠道，按各渠道采集到的模型目录自动发现（显式 models 映射优先），漂移守卫保证向量空间不静默切换">向量采集 ${embCount} 渠道</span>`
+      : '';
     const chainBody = st.chain ? chainDetail(route) : '';
     const recentBody = st.recent ? brandRecentHtml(name) : '';
     return `<div class="model-row brand-block">
@@ -3549,6 +3574,7 @@ function renderBrandList() {
         <span class="sub-note">→ ${esc(branded[name])} 链 · 内部调度</span>
         ${route ? `<span class="tag ${landing.cls}" title="按当前健康度推断的下一个落点">${esc(landing.text)}</span>`
           : '<span class="tag off">链不存在</span>'}
+        ${embTag}
         <span class="brand-actions">
           <button class="btn small ghost" data-copy="${esc(name)}">复制</button>
           <button class="btn small ghost" data-chain-toggle="${esc(name)}">${st.chain ? '收起链内' : '链内模型'}</button>
@@ -4000,7 +4026,7 @@ function translateRequest(e) {
   if (e.status === 'cooldown') {
     return { title: '渠道冷却中', detail: `渠道因为额度或故障正在冷却（约 ${fmtCooldown(cd)}），冷却结束自动恢复。`, fixes: [{ label: '查看运行状态', tab: 'status' }] };
   }
-  if (e.status === 'network_error') {
+  if (e.status === 'network_error' && !http) {
     return { title: '连不上上游', detail: '网关无法建立到上游的连接：检查渠道端点地址、出站代理与本机网络，国内直连不通的上游可配置渠道代理。', fixes: [{ label: '检查渠道配置', tab: 'channels' }] };
   }
   // upstream_error and everything else, split by the observed HTTP status.
@@ -6897,6 +6923,14 @@ async function resetCooldown(name) {
   } catch (err) { toast(err.message, 'bad'); }
 }
 
+async function rebindEmbedding(model) {
+  try {
+    await api('/api/embeddings/rebind', { method: 'POST', body: { model } });
+    await loadState();
+    toast('已解除 embedding 绑定：' + model + '，下次请求会重新绑定（记得重建向量库）');
+  } catch (err) { toast(err.message, 'bad'); }
+}
+
 async function saveConfig() {
   try {
     const result = await api('/api/config', { method: 'POST', body: state.config });
@@ -7132,6 +7166,12 @@ function bindEvents() {
     }
     if (action === 'test') testChannelRow(b, i);
     if (action === 'reset') resetCooldown(b.dataset.name);
+  });
+
+  document.body.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-action="rebind-embedding"]');
+    if (b && !confirm('解除绑定后，下次 embeddings 请求会绑定到新的模型/服务商。旧向量将不可比，需要重建向量库。继续？')) return;
+    if (b) rebindEmbedding(b.dataset.model);
   });
 
   $('route-list').addEventListener('click', async (e) => {

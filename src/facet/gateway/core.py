@@ -1130,7 +1130,10 @@ def parse_config(raw: dict) -> Config:
                 f"route {name}：lb 必须是 ''、'order' 或 'weighted'")
         if protocol not in PROTOCOLS:
             raise ValueError(f"route {name}：protocol 必须是 {PROTOCOLS} 之一")
-        if not names:
+        # embedding 链允许为空：/v1/embeddings 不走路由链，落点由采集目录
+        # 发现（App._embedding_candidates），空链只用于保住 facet-embedding
+        # 这个品牌名。其余链必须至少声明一个渠道。
+        if not names and name != "embedding":
             raise ValueError(f"route {name}：channels 列表为空")
         # The three main openai chains (the landing spots of facet-auto /
         # facet-cheap / facet-free) get "$free" appended automatically, so
@@ -1158,7 +1161,9 @@ def parse_config(raw: dict) -> Config:
                 expanded.append(channel_name)
         # Defensive dedup: an explicit name repeated by hand stays unique.
         names = tuple(dict.fromkeys(expanded))
-        if not expanded:
+        # 仅显式声明了 "$free" 却展开不出任何渠道才算配置错误；embedding
+        # 空链（采集驱动发现落点）在这里合法通过。
+        if not expanded and FREE_CHANNEL_MACRO in (item.get("channels") or []):
             raise ValueError(
                 f"route {name}：'{FREE_CHANNEL_MACRO}' 没有匹配到"
                 f"支持 {protocol} 且已启用的免费渠道")
@@ -1394,6 +1399,11 @@ class StateStore:
         # keeps the console chain order. Replaced wholesale on refresh, so a
         # pick always sees one consistent snapshot.
         self.billing_ranks: dict[str, tuple[int, float, float]] = {}
+        # 请求模型名 -> {"channel", "wire", "base_url", "since"}：embeddings
+        # 向量的语义空间由（模型, 服务商）决定，绑定一旦建立就只允许同一组合
+        # 继续服务；解析结果变了必须显式重绑（X-Embedding-Rebuild / 控制台），
+        # 否则静默换模型会让已有的向量库不可比。
+        self.embedding_bindings: dict[str, dict] = {}
 
     def _halflife_seconds(self) -> float:
         return self.config.defaults.score_halflife_hours * 3600.0
