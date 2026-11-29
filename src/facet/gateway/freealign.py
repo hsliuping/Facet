@@ -63,14 +63,15 @@ def free_models_from_rows(rows, today: str | None = None,
                           reserve: float = 0.0) -> list[str]:
     """Model ids with usable free quota, in the tool's own order.
 
-    A row qualifies when its type is "Text" (chat models) or "Embedding"
-    whose id marks it as a real embedding model — vision/audio/rerank rows
-    never serve /chat/completions or /embeddings — remaining quota is above
-    ``reserve`` and the expiry date has not passed. Rows without a parsable
-    remaining count or without an expiry are skipped — quota state must be
-    proven, not assumed. ``reserve`` is a per-model margin
-    (FREE_RESERVE_TOKENS): a vendor that bills silently once a grant runs
-    dry (Volcengine) keeps the model out of the mapping while a single
+    A row qualifies when its type is "Text" (chat models) or "Multimodal"
+    (vision-language chat models serving /chat/completions with images) or
+    "Embedding" whose id marks it as a real embedding model — vision/audio/
+    rerank rows never serve /chat/completions or /embeddings — remaining
+    quota is above ``reserve`` and the expiry date has not passed. Rows
+    without a parsable remaining count or without an expiry are skipped —
+    quota state must be proven, not assumed. ``reserve`` is a per-model
+    margin (FREE_RESERVE_TOKENS): a vendor that bills silently once a grant
+    runs dry (Volcengine) keeps the model out of the mapping while a single
     request's worth of tokens is all that separates it from zero.
     """
     today = today or date.today().isoformat()
@@ -81,7 +82,7 @@ def free_models_from_rows(rows, today: str | None = None,
             continue
         model = str(row.get("model") or "").strip()
         row_type = str(row.get("type") or "").strip()
-        if row_type == "Text":
+        if row_type in ("Text", "Multimodal"):
             pass
         elif row_type == "Embedding" and is_embedding_model(model):
             pass
