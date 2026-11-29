@@ -57,7 +57,7 @@
 ## 二、厂家总览
 
 <!-- ledger-stats:start -->
-> 账本登记 **22 家**（active）：**15 家**有免费额度/免费模型，**66 个**长期免费模型；一次性赠送登记合计：保守 **约 11.2 亿 tokens**（每家只算最高单模型）、领满（登记口径）**约 14.2 亿 tokens**。统计由 ledger/ 自动生成（tools/ledger/gen_docs.py，2026-11-28T09:41:53+08:00）。
+> 账本登记 **23 家**（active）：**15 家**有免费额度/免费模型，**66 个**长期免费模型；一次性赠送登记合计：保守 **约 11.2 亿 tokens**（每家只算最高单模型）、领满（登记口径）**约 14.2 亿 tokens**。统计由 ledger/ 自动生成（tools/ledger/gen_docs.py，2026-11-30T07:56:51+08:00）。
 <!-- ledger-stats:end -->
 
 | # | 厂家 | 免费 | 付费形态 | 备注 |
@@ -81,7 +81,8 @@
 | 17 | OpenRouter | ✅ :free模型50→1000次/天 | payg（预付credits，5.5%手续费） | 一致 |
 | 18 | MiniMax | ⚠️ 新人赠金（一次性，以账户页为准） | payg + Token Plan 包月 | **已接入**：余额/Token Plan 余量查询；双 Key 体系（`sk-api-` 按量 / 订阅 Key Token Plan） |
 | 19 | 硅基流动 SiliconFlow | ✅ 3 个永久免费模型（真 0 元计费）+ 注册实名赠 ¥14 | payg（含永久免费模型） | **已接入**：`facet-siliconflow-quota` 免费清单对齐（余额卡不可用：`/v1/user/info` 已于 2026-08-14 退役，替代接口未出）；Qwen3-8B 已转付费故剔除 |
-| 20 | 中国电信（teleAI / TokenHub / 息壤） | ✅ 一次性试用包：TokenHub 50 万/模型/14 天、息壤 DeepSeek 2500 万/模型、teleAI 每模型 1 亿 tokens + Xing4.1-Preview 专用 10 亿 0 元购资源包（控制台 2026-11-27 实领） | payg（一次性额度包） | **已接入**：无剩余额度 API，用渠道编辑器「一次性额度包」按模型登记面额与到期日，用完/到期自动停该模型（见 4.12） |
+| 20 | 中国电信·天翼AI开放平台（teleAI） | ✅ 一次性试用包：每模型 1 亿 tokens + Xing4.1-Preview 专用 10 亿 0 元购资源包（30 天，控制台 2026-11-27 实领） | payg（一次性额度包） | **已接入**：无剩余额度 API，用渠道编辑器「一次性额度包」按模型登记面额与到期日，用完/到期自动停该模型（见 4.12） |
+| 21 | 中国电信·天翼云星辰TokenHub | ✅ 试用模型各 50 万 tokens / 14 天（同模型限领一次） | payg（一次性额度包） | **已接入**：端点 `ai.ctaigw.cn/v1`；与 teleAI 是**两个独立站点**，账号/Key/额度互不通用（见 4.13） |
 ---
 
 ## 三、免费渠道（零成本起步）
@@ -815,29 +816,32 @@ Facet 已接入 MiniMax 用量查询，显示在渠道配置页渠道卡「厂�
 
 ---
 
-### 4.12 中国电信（teleAI / TokenHub / 息壤）
+### 4.12 中国电信·天翼AI开放平台（teleAI）
 
-**官方入口**：天翼云 AI 开放网关 [https://ai.ctaigw.cn](https://ai.ctaigw.cn)（控制台）；teleAI 产品页 [https://www.teleai.com.cn](https://www.teleai.com.cn)；API 端点 `https://api-maas.teleai.com.cn/v1`（星汉 MaaS 模型服务）；接口文档 [天翼云 OpenAI 兼容接口](https://www.ctyun.cn/document/11061839/11097250)（服务组 / APP Key 说明见 [11094224/11094241](https://www.ctyun.cn/document/11094224/11094241)）。
+**官方入口**：[https://www.teleai.com.cn](https://www.teleai.com.cn)（中电信人工智能科技公司）；API 端点 `https://api-maas.teleai.com.cn/v1`（星汉 MaaS 模型服务）；应用与 Key 文档 [应用管理](https://www.teleai.com.cn/doc/zzQgm4nVgigf0QXlSAva/aoQ0VuoNY05K2pDbyGkq)。
+
+> ⚠️ 天翼AI开放平台与天翼云星辰 TokenHub（4.13）是**两个独立站点**：账号、API Key、免费额度、端点全都不通用，不要把一边的 Key 填进另一边的渠道。
 
 **免费额度（均一次性，用完即止，不循环）**：
 
-| 子平台 | 额度 | 有效期 |
+| 模型 | 额度 | 有效期 |
 |---|---|---|
-| TokenHub | 所有试用模型各赠 50 万 tokens | 14 天，同模型限领一次 |
-| 息壤 | DeepSeek 系每模型 2500 万 tokens；Qwen 部分模型 100 万 | 约 2 周 |
-| teleAI | Xing4.1-Preview：免费 1 亿 + 0 元购资源包 10 亿（该模型专用，**30 天有效**，100 RPM / 200 万 TPM，0.0003 元/千）；`Xing4.0-29B-A4B`、`Xing4.0-29B-Intent`、`TeleChat3-438B-A24B` 各 1 亿 tokens（5 QPS，控制台 2026-11-27 实领） | 0 元购包 30 天；其余试用期内 |
+| `xing4.1-preview` | 免费 1 亿 + 0 元购资源包 10 亿（该模型专用） | 30 天（至 2026-12-27），100 RPM / 200 万 TPM，0.0003 元/千 |
+| `xing4.0-29b-a4b` | 1 亿 tokens | 试用期内，5 QPS |
+| `xing4.0-29b-intent` | 1 亿 tokens | 试用期内，5 QPS |
+| `telechat3-438b-a24b` | 1 亿 tokens | 试用期内，5 QPS |
 
 **额度查询**：无公开 API，仅控制台「用量查询」网页——这是第一个走**固定额度包账本**的厂家：领取后在渠道编辑器「一次性额度包」按模型登记面额（tokens）与到期日，网关按响应 `usage` 逐次扣减，用完或到期自动停该模型（同渠道兄弟模型不受影响）。
 
 **步骤**
 
-1. 注册天翼云 / teleAI 账号并完成实名；
+1. 注册并登录天翼AI开放平台 [https://www.teleai.com.cn](https://www.teleai.com.cn)，完成实名认证；
    ![天翼AI 开放平台首页：10 亿 Tokens 资源包券领取弹窗（右上角「user_…」处进入控制台）](images/api-key-guide/teleai-01-signup.png)
-2. 在对应子平台（TokenHub / 息壤 / teleAI）领取试用额度，并在控制台「应用与 API Key」创建应用、获取 APP Key（Bearer 调用）；
+2. 在控制台领取试用额度，并进入「应用管理」新建应用，生成 `AppID` / `AppKey` / `APIKey`（大模型推理用 `APIKey`，Bearer 调用）；
    ![控制台「开通管理」：实名已完成，Xing4.1-Preview 免费 1 亿 + 0 元购资源包 10 亿（100 RPM），Xing4.0-29B-A4B / -Intent、TeleChat3-438B-A24B 各 1 亿 Tokens（5 QPS）](images/api-key-guide/teleai-02-quota.png)
    ![控制台「API key 管理」：创建应用弹窗（应用名 `facet` 即 Key 归属，创建后在列表获取 APP Key）](images/api-key-guide/teleai-03-appkey.png)
 3. **立即记录**每个模型的面额与到期日（以领取页/控制台展示为准）；
-4. 在 Facet 渠道里登记：API Key 填 APP Key（或环境变量 `CTYUN_APP_KEY`），模型映射填实际可用的模型 id，然后在「一次性额度包」为每个模型登记面额与到期日。
+4. 在 Facet 渠道里登记：API Key 填 `APIKey`（或环境变量 `TELEAI_API_KEY`），模型映射填实际可用的模型 id，然后在「一次性额度包」为每个模型登记面额与到期日。
 
 **渠道参数**（seed 模板 `teleai`，由账本生成，默认不启用）：
 
@@ -847,14 +851,40 @@ Facet 已接入 MiniMax 用量查询，显示在渠道配置页渠道卡「厂�
 | 端点 | `https://api-maas.teleai.com.cn/v1` |
 | 模式 | `payg`（一次性试用额度包，账本模式） |
 | tier | `free` |
-| 模型映射 | `auto → Xing4.1-Preview`（0 元购 10 亿资源包专用模型，100 RPM；另有 `Xing4.0-29B-A4B`、`-Intent`、`TeleChat3-438B-A24B` 各 1 亿免费包） |
-| model_quota | `{"Xing4.1-Preview": {"tokens": 1100000000, "expires": "2026-12-27"}}`（Xing4.1-Preview 免费 1 亿 + 0 元购 10 亿，30 天有效；按实际领取记录修改，其余三模型各登记 1 亿） |
+| 模型映射 | `auto → xing4.1-preview`（0 元购 10 亿资源包专用模型，100 RPM；另有 `xing4.0-29b-a4b`、`xing4.0-29b-intent`、`telechat3-438b-a24b` 各 1 亿免费包） |
+| model_quota | `{"xing4.1-preview": {"tokens": 1100000000, "expires": "2026-12-27"}}`（免费 1 亿 + 0 元购 10 亿，30 天有效；按实际领取记录修改，其余三模型各登记 1 亿） |
 
-**注意事项**：
+**注意**：到期日填 `YYYY-MM-DD`（含当天）；不填表示长期有效；模型 id 以控制台或 `GET /v1/models` 为准。
 
-- TokenHub / 息壤 / teleAI 额度相互独立：按子平台分别建渠道，或一个厂家多个 channel；
-- 各子平台的试用模型 id 不完全一致，启用前先在控制台确认模型清单（也可先在 Facet 里点「测试」探活）；
-- 到期日填 `YYYY-MM-DD` 即可（含当天）；不填表示长期有效。
+---
+
+### 4.13 中国电信·天翼云星辰TokenHub
+
+**官方入口**：[https://www.ctyun.cn/products/maas](https://www.ctyun.cn/products/maas)（天翼云控制台 → 星辰 TokenHub）；API 端点 `https://ai.ctaigw.cn/v1`（OpenAI 兼容）；调用文档 [如何调用 API](https://www.ctyun.cn/document/11061839/11062312)（2026-11-16 更新）。
+
+> ⚠️ 端点必须用 `https://ai.ctaigw.cn/v1`；旧模型列表文档里的 `wishub-x6.ctyun.cn` 是息壤旧端点，勿混用。TokenHub 与 4.12 天翼AI开放平台是两个独立站点，账号/Key/额度互不通用。
+
+**免费额度**：支持体验的模型**各赠 50 万 tokens**，领取后 **14 天**有效，同模型限领一次（一次性，用完即止）。v2.0 升级需数据割接、不可回滚，升级前先核对迁移清单（[升级说明](https://www.ctyun.cn/document/11061839/11097250)）。
+
+**额度查询**：无剩余额度 API；同样走「一次性额度包」账本模式，按模型登记面额与到期日。
+
+**步骤**
+
+1. 用天翼云账号登录 [星辰 TokenHub 控制台](https://www.ctyun.cn/products/maas)，完成实名认证；
+2. 领取试用模型的免费额度（各 50 万 tokens / 14 天），**立即记录**每个模型的面额与到期日；
+3. 在「服务组」下创建 `AppKey`（Bearer 鉴权）；
+4. 在 Facet 建渠道：端点 `https://ai.ctaigw.cn/v1`，API Key 填 `AppKey`，模型 id 以控制台模型广场或 `GET /v1/models` 为准，再在「一次性额度包」按模型登记面额与到期日。
+
+**渠道参数**（注册表 `ctyun-tokenhub`；模型 id 未定稿，暂不进种子）：
+
+| 字段 | 值 |
+|---|---|
+| 协议 | `openai` |
+| 端点 | `https://ai.ctaigw.cn/v1` |
+| 模式 | `payg`（按量 + 一次性试用额度包，账本模式） |
+| tier | `free`（一次性试用） |
+| 模型映射 | 以控制台模型广场 / `GET /v1/models` 为准（账本 `deepseek-v4` 为占位，启用前核对） |
+| model_quota | 按领取页登记，如 `{"<模型id>": {"tokens": 500000, "expires": "YYYY-MM-DD"}}` |
 
 ---
 
@@ -1166,3 +1196,4 @@ Facet 会每日后台检查各厂家免费额度状态，并在 `/free-quota` �
 | 2026-11-18 | - | 新增 4.12 中国电信（teleAI / TokenHub / 息壤）、4.13 国家超算互联网 SCNet，厂家总览补第 20/21 行；新增 8.4「一次性额度包账本模式」：面额登记、usage 扣减、到期即停、只停单模型、旁路调用不计入账本的局限 |
 | 2026-11-18 | - | 新手向导免费目录扩充：筛选放宽为「tier 标 free 或登记 free_quota/free_limits/free_models 之一」，赠送额度型厂家（火山/百炼/千帆/智谱/混元/Kimi/小米等）全部进入「有免费额度优先」页；注册表厂家顺序重排为国内常用优先（火山→百炼→智谱→魔搭→硅基→混元→千帆→Kimi→小米→…→国际免费→付费直连）；注册表补智谱/Kimi/小米/OpenCode 的 free_limits note（与正文口径一致）；渠道档位判定不变（赠送额度型仍标 paid，额度烧完按量扣费，不进免费池） |
 | 2026-11-19 | - | 魔搭每日额度口径恢复为 250 魔粒/日（登录 200 + 绑定阿里云 50，注册表保持 250）：「200 魔粒」只是登录领取部分，且绑定阿里云账号本身是调用推理 API 的前置条件（未绑定一律 401），撤销 2026-11-13「250 → 200」与 2026-11-16「无需阿里云实名」两条旧口径；厂家模式官网核实表同步勘误 |
+| 2026-11-30 | - | 电信拆分：4.12 原三平台合写章节拆为 4.12 天翼AI开放平台（teleAI，teleai.com.cn，端点 api-maas.teleai.com.cn/v1，应用管理生成 AppID/AppKey/APIKey）与 4.13 天翼云星辰 TokenHub（ctyun.cn/products/maas，端点 ai.ctaigw.cn/v1，服务组 AppKey，试用模型各 50 万 tokens/14 天）——两站点账号/Key/额度互不相通（官网 2026-11-30 核实）；注册表同步拆分并补 credential_help，厂家总览第 20 行改 teleAI、新增第 21 行 TokenHub；息壤旧口径（DeepSeek 2500 万）随拆分移除 |

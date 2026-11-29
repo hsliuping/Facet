@@ -486,17 +486,54 @@
     },
     {
       "id": "teleai",
-      "name": "中国电信（天翼 AI / 息壤 / TokenHub）",
+      "name": "中国电信·天翼AI开放平台（teleAI）",
+      "credential_help": {
+        "steps": [
+          "注册并登录天翼AI开放平台控制台 https://www.teleai.com.cn，完成实名认证（领取免费额度的前提）。",
+          "进入「应用管理」新建应用，生成 AppID、AppKey 与 APIKey；大模型推理（https://api-maas.teleai.com.cn/v1）用 APIKey 以 Bearer 方式调用。",
+          "把 APIKey 填入本渠道 API Key 栏并保存。",
+          "注意：本平台的账号、Key、免费额度与天翼云星辰 TokenHub（端点 https://ai.ctaigw.cn/v1）互不通用，两个站点的 Key 不要混填。"
+        ],
+        "note": "免费额度为一次性试用包：每模型各 1 亿 tokens；Xing4.1-Preview 另有 0 元购 10 亿资源包（该模型专用，30 天有效），均在控制台领取，无剩余额度 API。"
+      },
       "modes": {
         "payg": {
           "label": "一次性试用额度包（账本模式）",
           "protocol": "openai",
           "base_url": "https://api-maas.teleai.com.cn/v1",
-          "docs_url": "https://www.ctyun.cn/document/11061839/11097250",
-          "keys_url": "https://www.ctyun.cn/document/11094224/11094241",
+          "docs_url": "https://www.teleai.com.cn/doc/zzQgm4nVgigf0QXlSAva/aoQ0VuoNY05K2pDbyGkq",
+          "keys_url": "https://www.teleai.com.cn/doc/zzQgm4nVgigf0QXlSAva/aoQ0VuoNY05K2pDbyGkq",
           "models_url": "https://api-maas.teleai.com.cn/v1/models",
           "free_limits": {
             "note": "一次性试用包，无剩余额度 API：领取后在渠道编辑器「一次性额度包」登记面额与到期日，用完或到期自动停该模型"
+          },
+          "tier": "free",
+          "free_kind": "one_time",
+          "models": []
+        }
+      }
+    },
+    {
+      "id": "ctyun-tokenhub",
+      "name": "中国电信·天翼云星辰TokenHub",
+      "credential_help": {
+        "steps": [
+          "用天翼云账号登录星辰 TokenHub 控制台 https://www.ctyun.cn/products/maas，在服务组下创建 AppKey（Bearer 方式鉴权）。",
+          "调用端点固定为 https://ai.ctaigw.cn/v1（OpenAI 兼容），把 AppKey 填入本渠道 API Key 栏并保存。",
+          "注意：TokenHub 与天翼AI开放平台（teleai.com.cn，端点 api-maas.teleai.com.cn）是两个独立站点，账号、Key、免费额度互不通用；旧文档里的 wishub-x6.ctyun.cn 为息壤旧端点，勿混用。"
+        ],
+        "note": "免费额度：支持体验的模型各赠 50 万 tokens，领取后 14 天有效、同模型限领一次；无剩余额度 API，领取后在渠道编辑器「一次性额度包」登记面额与到期日。"
+      },
+      "modes": {
+        "payg": {
+          "label": "按量计费 + 一次性试用额度包（账本模式）",
+          "protocol": "openai",
+          "base_url": "https://ai.ctaigw.cn/v1",
+          "docs_url": "https://www.ctyun.cn/document/11061839/11062312",
+          "keys_url": "https://www.ctyun.cn/products/maas",
+          "models_url": "https://ai.ctaigw.cn/v1/models",
+          "free_limits": {
+            "note": "试用模型各赠 50 万 tokens（14 天有效，同模型限领一次）；一次性包，无剩余额度 API，领取后在渠道编辑器登记面额与到期日"
           },
           "tier": "free",
           "free_kind": "one_time",

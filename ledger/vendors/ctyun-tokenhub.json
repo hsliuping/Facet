@@ -1,0 +1,60 @@
+{
+  "id": "ctyun-tokenhub",
+  "name": "中国电信·天翼云星辰TokenHub",
+  "region": "cn",
+  "endpoints": {
+    "openai": "https://ai.ctaigw.cn/v1"
+  },
+  "auth": {
+    "type": "bearer"
+  },
+  "free_quota": {},
+  "models": [
+    {
+      "id": "deepseek-v4",
+      "tier": "paid"
+    }
+  ],
+  "channels": [
+    {
+      "type": "payg",
+      "label": "按量计费 + 一次性试用额度包（账本模式）",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ai.ctaigw.cn/v1",
+      "docs_url": "https://www.ctyun.cn/document/11061839/11062312",
+      "free": {
+        "kind": "one_time",
+        "grants": [
+          {
+            "tokens": 500000,
+            "expires": null,
+            "conditions": "所有支持免费体验的模型各赠 50 万 tokens（自领取之日起 14 天有效，同模型限领一次；v2.0 升级文档）",
+            "method": "控制台领取"
+          }
+        ],
+        "models": []
+      },
+      "models": [
+        "deepseek-v4"
+      ],
+      "evidence": {
+        "urls": [
+          "https://www.ctyun.cn/products/maas",
+          "https://www.ctyun.cn/document/11061839/11097250",
+          "https://www.ctyun.cn/document/11061839/11062312"
+        ],
+        "verified_at": "2026-11-30",
+        "notes": "天翼云星辰 TokenHub（ctyun.cn 控制台，端点按官方文档 https://ai.ctaigw.cn/v1，Bearer 服务组 APP Key；旧模型列表文档域 wishub-x6.ctyun.cn 为息壤旧端点，勿混用）。试用模型 50 万/14 天，按模型登记 model_quota。模型 id 以控制台模型广场/GET /v1/models 为准，启用前核对——本账本 deepseek-v4 为占位。"
+      }
+    }
+  ],
+  "notes": "天翼云星辰 TokenHub：试用模型各 50 万 tokens/14 天（一次性）；按量计费价格见控制台计费说明；无剩余额度 API，账本登记；与天翼AI开放平台（teleai.com.cn）是两个独立站点，账号/端点/额度均不通用",
+  "verified_at": "2026-11-30T12:00:00+08:00",
+  "sources": [
+    "https://www.ctyun.cn/products/maas",
+    "https://www.ctyun.cn/document/11061839/11062312",
+    "https://www.ctyun.cn/document/11061839/11097250"
+  ]
+}
