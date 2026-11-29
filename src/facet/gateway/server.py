@@ -1032,7 +1032,7 @@ class CapabilityVerifyRunner(ScheduledTask):
 
     key = "capability"
     label = "能力验真"
-    description = "给未标注视觉能力的渠道发图实测，能看图/纯文本写入能力库"
+    description = "注册表已知的模型直接采用其模态数据，缺失的发图实测后写入能力库"
     hours_key = "capability_hours"
     FIRST_DELAY = 90.0
 
@@ -4185,12 +4185,13 @@ class App:
     def run_capability_verify(self, trigger: str = "manual") -> dict:
         """Vision-capability verification sweep (capability.py + probe_vision).
 
-        Every enabled channel WITHOUT a config vision mark gets one tiny
-        solid-color image probe on its auto wire model; the judged verdict
-        lands in the capability store and gates vision routing. Verified
-        entries stay put (re-verified only after 7 days); config-marked
-        channels are never probed (the operator's word wins). Shares
-        App.capability_verify_lock with the console button.
+        Every enabled channel WITHOUT a config vision mark gets its auto wire
+        model's verdict into the capability store. Registry-first: a model
+        the bundled registry already describes (model-registry.json
+        modalities) is adopted verbatim and never re-probed — only niche ids
+        missing from the registry (电信 xing4.1-preview) cost one tiny image
+        probe, and their probe verdict is re-confirmed after 7 days. Config
+        marks always win. Shares App.capability_verify_lock.
         """
         if not self.capability_verify_lock.acquire():
             return {"busy": True, "trigger": trigger, "checked": 0,
@@ -4208,51 +4209,68 @@ class App:
                 if not wire or wire in (AUTO_MODEL, "*") \
                         or "embed" in wire.lower():
                     continue
-                entry = (self.capabilities.snapshot().get(
-                    f"{channel.name}:{wire}") or {})
-                if time.time() - float(entry.get("verified_at") or 0) < 7 * 86400:
-                    continue  # verified recently; leave it alone
                 targets.append((channel, wire))
+            snapshot = self.capabilities.snapshot()
             results = []
             counts = {capability_mod.CAPABLE: 0, capability_mod.TEXT_ONLY: 0,
                       None: 0}
+            registry_adopted = 0
             for channel, wire in targets:
-                raw = {
-                    "name": channel.name,
-                    "protocol": channel.protocol,
-                    "base_url": channel.base_url,
-                    "api_key": channel.api_key,
-                    "models": dict(channel.models) or {"auto": "*"},
-                    "upstream_path": channel.upstream_path,
-                    "proxy": channel.proxy,
-                }
-                probe = probe_vision(raw, wire, timeout=45.0)
-                verdict = capability_mod.judge_vision_probe(
-                    probe.get("expected") or [], probe.get("status") or 0,
-                    probe.get("content") or "", probe.get("reasoning") or "",
-                    probe.get("error") or "")
-                counts[verdict] = counts.get(verdict, 0) + 1
+                entry = snapshot.get(f"{channel.name}:{wire}") or {}
+                evidence = str(entry.get("evidence") or "")
+                if evidence.startswith("registry:"):
+                    continue  # registry data is static; never re-probe
+                verdict = bench_mod.registry_vision(wire)
                 if verdict:
+                    registry_adopted += 1
                     self.capabilities.record(
                         channel.name, wire, verdict,
-                        f"status={probe.get('status')} answer="
-                        f"{(probe.get('content') or probe.get('error') or '')[:80]}")
-                results.append({
-                    "channel": channel.name, "wire_model": wire,
-                    "status": probe.get("status"),
-                    "verdict": verdict or "unknown",
-                    "answer": (probe.get("content") or "")[:60],
-                    "error": (probe.get("error") or "")[:120],
-                })
+                        f"registry: model-registry modalities")
+                else:
+                    if (time.time()
+                            - float(entry.get("verified_at") or 0)) < 7 * 86400:
+                        continue  # probed recently; leave it alone
+                    raw = {
+                        "name": channel.name,
+                        "protocol": channel.protocol,
+                        "base_url": channel.base_url,
+                        "api_key": channel.api_key,
+                        "models": dict(channel.models) or {"auto": "*"},
+                        "upstream_path": channel.upstream_path,
+                        "proxy": channel.proxy,
+                    }
+                    probe = probe_vision(raw, wire, timeout=45.0)
+                    verdict = capability_mod.judge_vision_probe(
+                        probe.get("expected") or [], probe.get("status") or 0,
+                        probe.get("content") or "", probe.get("reasoning") or "",
+                        probe.get("error") or "")
+                    if verdict:
+                        self.capabilities.record(
+                            channel.name, wire, verdict,
+                            f"probe status={probe.get('status')} answer="
+                            f"{(probe.get('content') or probe.get('error') or '')[:80]}")
+                    results.append({
+                        "channel": channel.name, "wire_model": wire,
+                        "status": probe.get("status"),
+                        "verdict": verdict or "unknown",
+                        "answer": (probe.get("content") or "")[:60],
+                        "error": (probe.get("error") or "")[:120],
+                    })
+                counts[verdict] = counts.get(verdict, 0) + 1
             report = {
-                "trigger": trigger, "checked": len(results),
+                "trigger": trigger,
+                "channels": len(targets),
+                "registry_adopted": registry_adopted,
+                "checked": len(results),
                 "capable": counts[capability_mod.CAPABLE],
                 "text_only": counts[capability_mod.TEXT_ONLY],
                 "unknown": counts[None], "results": results,
             }
             report["summary"] = (
-                f"验真 {len(results)} 个渠道模型：能看图 {report['capable']}"
-                f" · 纯文本 {report['text_only']} · 无法判定 {report['unknown']}")
+                f"验真 {len(targets)} 个渠道：注册表采用 {registry_adopted}"
+                f" · 实测 {len(results)}（能看图 {report['capable']}"
+                f" · 纯文本 {report['text_only']}"
+                f" · 无法判定 {report['unknown']}）")
             return report
         finally:
             self.capability_verify_lock.release()

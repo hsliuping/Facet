@@ -174,6 +174,43 @@ def agent_score(registry_key: str) -> float | None:
 
 
 @lru_cache(maxsize=1)
+def _registry_vision_map() -> dict[str, str]:
+    """normalized model base → vision verdict from model-registry modalities.
+
+    Every registry entry carries `modalities.input`; any non-text input
+    (image/pdf/audio/video — the vision gate guards all of those) means the
+    model can take such content, so the strongest copy wins: a model with
+    one image-capable provider entry is capable even if another vendor's
+    copy lists text only (stale entry must not brick a capable model).
+    """
+    reg = _load("model-registry.json", {"models": {}}).get("models", {})
+    out: dict[str, str] = {}
+    for mid, m in reg.items():
+        if not isinstance(m, dict):
+            continue
+        inputs = (m.get("modalities") or {}).get("input") or []
+        base = _norm_base(mid)
+        if base not in out or out[base] != "capable":
+            if any(x in ("image", "pdf", "audio", "video") for x in inputs):
+                out[base] = "capable"
+            elif base not in out:
+                out[base] = "text_only"
+    return out
+
+
+def registry_vision(model_id: str) -> str | None:
+    """Vision capability of one model from the bundled registry.
+
+    "capable" / "text_only", or None when the registry has no entry — niche
+    ids (电信 xing4.1-preview) fall through, and only those get a live
+    image probe from the capability verification sweep.
+    """
+    if not model_id:
+        return None
+    return _registry_vision_map().get(_norm_base(model_id))
+
+
+@lru_cache(maxsize=1)
 def payload() -> dict:
     benches = _load("benchmarks.json", {"benches": {}})
     scores = _load("model-scores.json", {"models": {}}).get("models", {})

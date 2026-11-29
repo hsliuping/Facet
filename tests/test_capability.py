@@ -10,8 +10,35 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from facet.gateway import capability  # noqa: E402
+from facet.gateway import benchmarks as bench_mod  # noqa: E402
 from facet.gateway.core import Channel, Rate  # noqa: E402
 from facet.gateway.server import vision_gate  # noqa: E402
+
+
+class RegistryVisionTests(unittest.TestCase):
+    """model-registry.json 的模态数据直接给出视觉判定。"""
+
+    def test_known_vision_model_is_capable(self):
+        self.assertEqual(bench_mod.registry_vision("glm-5.3-flash"),
+                         "capable")
+        self.assertEqual(bench_mod.registry_vision("qwen3.8-omni-flash"),
+                         "capable")
+
+    def test_known_text_model_is_text_only(self):
+        # glm-5.2 官方与社区副本全部 text-only；deepseek-v4.1-flash 主流
+        # 副本（alibaba-cn/openrouter 等）都带 image，判 capable。
+        self.assertEqual(bench_mod.registry_vision("glm-5.2"),
+                         "text_only")
+        self.assertEqual(bench_mod.registry_vision("deepseek-v4.1-flash"),
+                         "capable")
+
+    def test_niche_model_missing_is_unknown(self):
+        self.assertIsNone(bench_mod.registry_vision("xing4.1-preview"))
+        self.assertIsNone(bench_mod.registry_vision(""))
+
+    def test_normalization_ignores_provider_and_case(self):
+        self.assertEqual(bench_mod.registry_vision("alibaba-cn/qwen3.8-omni-flash"),
+                         "capable")
 
 
 class JudgeVisionProbeTests(unittest.TestCase):
