@@ -5865,6 +5865,33 @@ class App:
     def dispatch(self, h: BaseHTTPRequestHandler, method: str, path: str, raw: bytes) -> None:
         if ui.handle(self, h, method, path, raw):
             return
+        # 内部 key 共享接口（center 采集器取渠道 key 用）：三重门禁——
+        # 仅本机直连、拒绝带代理头的请求（nginx 反代会带 X-Forwarded-For，
+        # 即使来源也是 127.0.0.1 也说明不是本机应用直连）、X-Internal-Token
+        # 常数时间比对。key 全文只存 router.json 一处，不复制到第二份文件。
+        if method == "GET" and path == "/internal/vendor-keys":
+            peer = h.client_address[0] if h.client_address else ""
+            if peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+                _json(h, 403, {"error": "loopback only"})
+                return
+            if h.headers.get("X-Forwarded-For"):
+                _json(h, 403, {"error": "proxied request refused"})
+                return
+            expected = os.environ.get("FACET_INTERNAL_TOKEN") or ""
+            provided = (h.headers.get("X-Internal-Token") or "").strip()
+            if not expected or not hmac.compare_digest(
+                    expected.encode("utf-8"), provided.encode("utf-8")):
+                _json(h, 401, {"error": "bad internal token"})
+                return
+            keys: dict[str, str] = {}
+            for channel in self.config.channels:
+                if not channel.enabled:
+                    continue
+                key = resolve_secret(channel.api_key)
+                if key:
+                    keys[channel.provider] = key
+            _json(h, 200, {"keys": keys})
+            return
         if not self._authorized(h):
             _json(h, 401, {"error": {"message": "invalid gateway key"}})
             return
