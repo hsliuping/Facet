@@ -1156,5 +1156,17 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
             _json(h, 200, {"error": {"message": "center 客户端未启用"}})
         return True
 
+    if path == "/api/center/installer" and method == "GET":
+        # 安装包下载（设计 5.4）：验签通过才返回直链；无待下载版本或
+        # 验签失败都如实回报 verified=False，绝不当成内部错误 500。
+        if getattr(app, "center", None):
+            try:
+                _json(h, 200, app.center.download_installer())
+            except RuntimeError as exc:
+                _json(h, 200, {"url": "", "verified": False, "error": str(exc)})
+        else:
+            _json(h, 200, {"url": "", "verified": False})
+        return True
+
     _json(h, 404, {"error": {"message": "not found", "path": path}})
     return True

@@ -3301,6 +3301,7 @@ function renderMessages() {
           ${item.kind === 'channel_update' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
           ${item.kind === 'channel_new' || item.kind === 'free_policy_changed' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
           ${item.kind === 'offline' ? '<button class="btn small" data-msg-action="apply" data-msg-id="' + esc(item.id) + '">标记已读</button>' : ''}
+          ${item.kind === 'update' ? '<button class="btn small" data-msg-action="download" data-msg-id="' + esc(item.id) + '">下载安装包</button>' : ''}
           <button class="btn small ghost" data-msg-action="dismiss" data-msg-id="' + esc(item.id) + '">忽略</button>
         </div>` : ''}
       </div>`).join('');
@@ -3316,6 +3317,14 @@ function renderMessages() {
           if (action === 'apply') {
             await api('/api/messages/apply', { method: 'POST', body: { id } });
             toast('已处理');
+          } else if (action === 'download') {
+            const result = await api('/api/center/installer');
+            if (!result.verified) {
+              toast(result.error || '安装包未通过签名校验，拒绝下载', 'bad');
+            } else {
+              window.open(result.url, '_blank');
+              toast('签名已验，开始下载');
+            }
           } else if (action === 'dismiss') {
             await api('/api/messages/dismiss', { method: 'POST', body: { id } });
             toast('已忽略');

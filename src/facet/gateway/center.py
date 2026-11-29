@@ -1005,9 +1005,9 @@ class CenterClient:
             moved = [i for i in pending if i.get("unread")]
             for item in moved:
                 item["unread"] = False
-            archive = moved + archive
-            self._state["archive"] = archive[-MESSAGES_LIMIT:]
-            self._state["pending"] = [i for i in pending if not i.get("unread")]
+            moved_ids = {id(item) for item in moved}
+            self._state["archive"] = (moved + archive)[-MESSAGES_LIMIT:]
+            self._state["pending"] = [i for i in pending if id(i) not in moved_ids]
             self._save_state()
             return len(moved)
 
@@ -1064,10 +1064,6 @@ class CenterClient:
             self._state["archive"] = [item] + (self._state.get("archive") or [])
             self._save_state()
             return item
-
-    def acknowledge_notice(self) -> dict:
-        settings, errors = self.save_settings({"notice_ack": True})
-        return {"settings": settings, "errors": errors}
 
     # ---------- 后台线程 ----------
 
