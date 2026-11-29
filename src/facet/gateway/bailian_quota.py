@@ -46,8 +46,8 @@ from .freealign import _resolve_cmd
 BSS_ENDPOINT = "https://business.aliyuncs.com"
 BSS_ACTION = "QueryAccountBalance"
 BSS_VERSION = "2017-12-14"
-AK_ENV = "BAILIAN_ACCESS_KEY_ID"
-SK_ENV = "BAILIAN_ACCESS_KEY_SECRET"
+AK_ENV = "ALIBABA_CLOUD_ACCESS_KEY_ID"
+SK_ENV = "ALIBABA_CLOUD_ACCESS_KEY_SECRET"
 TOKEN_PLAN_CMD = ("bl", "usage", "token-plan", "--output", "json")
 TOKEN_PLAN_TIMEOUT = 60.0
 # bl CLI window names -> facet console levels (vendorUsageHtml level map).

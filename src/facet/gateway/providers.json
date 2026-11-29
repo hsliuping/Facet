@@ -124,11 +124,11 @@
           },
           "credential_envs": [
             {
-              "env": "BAILIAN_ACCESS_KEY_ID",
+              "env": "ALIBABA_CLOUD_ACCESS_KEY_ID",
               "label": "AccessKey ID（AK）"
             },
             {
-              "env": "BAILIAN_ACCESS_KEY_SECRET",
+              "env": "ALIBABA_CLOUD_ACCESS_KEY_SECRET",
               "label": "AccessKey Secret（SK）"
             }
           ],
