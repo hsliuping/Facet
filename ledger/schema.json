@@ -3,7 +3,7 @@
   "$id": "ledger/schema.json",
   "title": "Facet 情报账本结构定义",
   "description": "M1 唯一数据源的结构契约（设计文档 3.1–3.5）。改动结构必须升 version；客户端与中心遇到未知字段一律忽略不报错（设计文档 3.6 / 5.2）。跨文件引用（活动引用厂家、changelog 引用活动）由 validate.py 校验，JSON Schema 表达不了。",
-  "version": 2,
+  "version": 3,
 
   "$defs": {
     "vendorId": {
@@ -276,12 +276,13 @@
         "kind": {
           "enum": ["vendor_added", "vendor_removed", "model_added", "model_removed",
                    "quota_changed", "endpoint_changed", "activity_added", "vendor_deprecated",
-                   "channel_added", "channel_removed", "billing_changed", "price_changed", "free_policy_changed"],
-          "description": "变更类型枚举。后五种为渠道基准维度（设计文档 3.4）"
+                   "channel_added", "channel_removed", "billing_changed", "price_changed",
+                   "free_policy_changed", "modalities_changed"],
+          "description": "变更类型枚举。后八种为渠道基准维度（设计文档 3.4）；modalities_changed 为模型输入模态变化（采集快照确认后合入）"
         },
         "field": { "type": "string", "description": "点分路径，如 free_quota.per_model.xing4.1-preview.tokens" },
-        "from": { "description": "旧值，数字/字符串/null 皆可" },
-        "to": { "description": "新值，数字/字符串/null 皆可" },
+        "from": { "description": "旧值，数字/字符串/数组/null 皆可" },
+        "to": { "description": "新值，数字/字符串/数组/null 皆可" },
         "ref": { "anyOf": [{ "$ref": "#/$defs/activityId" }, { "type": "null" }], "description": "关联活动 id；非活动类变更为 null" }
       },
       "additionalProperties": false
