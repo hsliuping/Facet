@@ -3529,50 +3529,23 @@ class App:
     def _ark_credentials(self, channel: dict) -> dict[str, str]:
         """IAM AK/SK for the volcengine management plane.
 
-        Precedence mirrors _free_quota_credentials: unsaved editor draft
-        (plain value or env:VAR) beats the channel's own bound creds, which
-        beat the bound account's credentials (channel.account, the console
-        hint "绑定后管理面 AK/SK 取自账号"), which beat the vendor-level
-        config.credentials slot, which beat the process environment.
+        Thin wrapper over _free_quota_credentials — the shared
+        draft > own creds > bound account > vendor slot > env chain used by
+        every management-plane pull (bailian/tokenhub free-quota CLI, volcengine
+        IAM). The volcengine-specific part is only pinning the two IAM keys
+        and merging a bare-name draft against the saved channel, since the
+        console sends both shapes.
         """
-        saved_vendor = (getattr(self.config, "credentials", None) or {}).get(
-            "volcengine") or {}
-        draft = (channel.get("credentials") or {}).get("volcengine") or {}
-        own = (channel.get("creds") or {}) if isinstance(
+        own = channel.get("creds") if isinstance(
             channel.get("creds"), dict) else {}
-        saved_ch: dict = {}
         if not own:
             saved_ch = next((c for c in self.raw.get("channels") or []
                              if isinstance(c, dict)
                              and c.get("name") == channel.get("name")), {})
-            own = (saved_ch.get("creds") or {}) if isinstance(
-                saved_ch.get("creds"), dict) else {}
-        account_id = str(channel.get("account") or "").strip()
-        if not account_id:
-            account_id = str((saved_ch or {}).get("account") or "").strip()
-        account_creds: dict = {}
-        if account_id:
-            from .accounts import account_lookup
-            account_creds = (account_lookup(self.config, account_id) or {}).get(
-                "credentials") or {}
-        out: dict[str, str] = {}
-        for key in (ark_quota.AK_ENV, ark_quota.SK_ENV):
-            value = str(draft.get(key) or "").strip()
-            if value and value != "***":
-                value = resolve_secret(value) or ""
-            elif str(own.get(key) or "").strip() and str(own.get(key)) != "***":
-                value = resolve_secret(str(own.get(key)).strip()) or ""
-            else:
-                value = str(account_creds.get(key) or "").strip()
-                if value and value != "***":
-                    value = resolve_secret(value) or ""
-                if not value:
-                    value = str(saved_vendor.get(key) or "").strip()
-            if not value:
-                value = os.environ.get(key, "").strip()
-            if value:
-                out[key] = value
-        return out
+            if saved_ch:
+                channel = {**saved_ch, **channel}
+        return self._free_quota_credentials(
+            channel, [ark_quota.AK_ENV, ark_quota.SK_ENV])
 
     def _probe_ark_quota(self, channel: dict) -> dict:
         """Catalog pull for a volcengine payg channel, combining both planes.
