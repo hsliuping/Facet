@@ -23,7 +23,7 @@ from datetime import date, datetime
 from .ark_quota import resolve_callable_names
 from .core import (AUTO_MODEL, FREE_RESERVE_DEFAULT_TOKENS,
                    FREE_RESERVE_TOKENS, resolve_secret)
-from .probe import probe_models
+from .probe import is_embedding_model, probe_models
 
 # `bl usage free` shells out to the vendor CLI and may do network I/O.
 CMD_TIMEOUT = 120.0
@@ -61,17 +61,17 @@ def parse_free_quota_output_rows(text: str) -> list[dict]:
 
 def free_models_from_rows(rows, today: str | None = None,
                           reserve: float = 0.0) -> list[str]:
-    """Model ids with usable free chat quota, in the tool's own order.
+    """Model ids with usable free quota, in the tool's own order.
 
-    A row qualifies when its type is "Text" (vision/embedding/audio rows
-    never serve /chat/completions), remaining quota is above ``reserve`` and
-    the expiry date has not passed. Rows without a parsable remaining count
-    or without an expiry are skipped — quota state must be proven, not
-    assumed. ``reserve`` is a per-model margin (FREE_RESERVE_TOKENS): a
-    vendor that bills silently once a grant runs dry (Volcengine) keeps the
-    model out of the mapping while a single request's worth of tokens is all
-    that separates it from zero, so auto is repointed at a model with real
-    headroom instead of one the dispatch gate will refuse.
+    A row qualifies when its type is "Text" (chat models) or "Embedding"
+    whose id marks it as a real embedding model — vision/audio/rerank rows
+    never serve /chat/completions or /embeddings — remaining quota is above
+    ``reserve`` and the expiry date has not passed. Rows without a parsable
+    remaining count or without an expiry are skipped — quota state must be
+    proven, not assumed. ``reserve`` is a per-model margin
+    (FREE_RESERVE_TOKENS): a vendor that bills silently once a grant runs
+    dry (Volcengine) keeps the model out of the mapping while a single
+    request's worth of tokens is all that separates it from zero.
     """
     today = today or date.today().isoformat()
     out: list[str] = []
@@ -79,7 +79,13 @@ def free_models_from_rows(rows, today: str | None = None,
     for row in rows:
         if not isinstance(row, dict):
             continue
-        if str(row.get("type") or "").strip() != "Text":
+        model = str(row.get("model") or "").strip()
+        row_type = str(row.get("type") or "").strip()
+        if row_type == "Text":
+            pass
+        elif row_type == "Embedding" and is_embedding_model(model):
+            pass
+        else:
             continue
         try:
             if float(row.get("remaining") or 0) <= reserve:
@@ -89,7 +95,6 @@ def free_models_from_rows(rows, today: str | None = None,
         expires = str(row.get("expires") or "").strip()
         if not expires or expires < today:
             continue
-        model = str(row.get("model") or "").strip()
         if model and model not in seen:
             seen.add(model)
             out.append(model)
@@ -131,7 +136,11 @@ def align_mapping(channel, models: list[str]) -> dict[str, str]:
     mapping = {**keep, **{m: m for m in models}}
     auto = mapping.get(AUTO_MODEL)
     if auto and models and auto not in models:
-        mapping[AUTO_MODEL] = models[0]
+        # auto serves chat traffic, so it must never fall onto an embedding
+        # model even when that is the first row the vendor command prints.
+        fallback = next((m for m in models
+                         if not is_embedding_model(m)), "")
+        mapping[AUTO_MODEL] = fallback
     elif auto and not models:
         # No free model survived: blank the target so auto traffic stops
         # instead of routing to a model that now bills the account balance.

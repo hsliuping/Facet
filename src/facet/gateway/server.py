@@ -3656,7 +3656,7 @@ class App:
                   "endpoint": "cmd:" + " ".join(cmd),
                   "models": models, "count": len(models)}
         if not models:
-            result["hint"] = ("免费额度接口没有返回仍可用的 Text 模型"
+            result["hint"] = ("免费额度接口没有返回仍可用的 Text/Embedding 模型"
                               "（额度已用尽或已过期）")
         return result
 
