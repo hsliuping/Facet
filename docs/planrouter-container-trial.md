@@ -103,6 +103,20 @@ unhealthy / exited / 缺失；失败请求较上次快照激增。报告策略�
   恢复启用前必须改，否则必然失败
 - **改配置**：编辑 `./data/router.json` 后 POST `/api/reload`（admin key）或控制台保存，
   无需重建容器
+- **更新内置注册表（providers.json）必须同步 overlay**：`/data/providers.json`
+  （宿主 `./data/providers.json`）会按厂家 id **整体覆盖**包内注册表，仅空字段
+  （`keys_url`/`docs_url`/`free_kind`/`free_quota_cmd`/`credential_envs`/`credential_help` 等）
+  回退内置。日常维护任务会把各家最新 `models` 写进该 overlay，因此它随任务自然演化；
+  但代码包里改了注册表内容（文案、模式、新增厂家）后，只替换包内文件会被旧 overlay 盖住
+  （实测：火山、混元等 11 家旧文案曾因此一直未生效）。部署新版注册表后必须同步：
+
+  ```
+  docker cp providers.json facet-router:/usr/local/lib/python3.12/site-packages/facet/gateway/providers.json
+  docker exec facet-router cp /usr/local/lib/python3.12/site-packages/facet/gateway/providers.json /data/providers.json
+  docker restart facet-router
+  ```
+
+  校验一致性：容器内比对两份 JSON（规范化后应完全相同），不一致即说明 overlay 陈旧
 - **常用命令**（本机 docker 需非沙箱执行；Docker Desktop 用 WMI
   `Win32_Process.Create` 拉起以脱离命令进程树）：
 
