@@ -850,8 +850,8 @@ def channel_takes_images(channel: Channel, wire: str) -> bool:
         return True
     if channel.vision is None:
         return True
-    if channel.vision is False:
-        return False
+    if isinstance(channel.vision, bool):
+        return channel.vision
     return wire in channel.vision
 
 
