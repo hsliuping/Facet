@@ -123,6 +123,27 @@ def _account_scoped_failure(quota: bool, low: str, channel) -> bool:
     return any(marker in low for marker in ACCOUNT_SCOPED_MARKERS)
 
 
+# Docker 部署下，宿主机进程访问发布到 127.0.0.1 的容器端口要经 docker-proxy
+# 转发，容器内看到的对端是网桥默认网关（如 172.19.0.1），不是 127.0.0.1。
+# 网关端口只发布在宿主 loopback 上，因此"对端 = 容器默认网关"就等于
+# "请求来自宿主机本机"——与 127.0.0.1 同等可信。网关地址从 /proc/net/route
+# 动态读取；宿主机裸跑（无该文件）时为空集，行为不变。
+_ROUTE_FILE = Path("/proc/net/route")
+
+
+def _docker_host_peers() -> set[str]:
+    """容器内默认网关地址集合（宿主机身份）；非容器环境返回空集。"""
+    peers: set[str] = set()
+    try:
+        for line in _ROUTE_FILE.read_text(encoding="utf-8").splitlines()[1:]:
+            parts = line.split()
+            if len(parts) >= 3 and parts[1] == "00000000":
+                peers.add(".".join(str(b) for b in reversed(bytes.fromhex(parts[2]))))
+    except (OSError, ValueError):
+        pass
+    return peers
+
+
 def _is_multimodal_embedding_input(value) -> bool:
     """内容对象数组（[{type:text/image_url,...}]）判定为多模态向量输入。"""
     return (isinstance(value, list) and bool(value)
@@ -5871,7 +5892,8 @@ class App:
         # 常数时间比对。key 全文只存 router.json 一处，不复制到第二份文件。
         if method == "GET" and path == "/internal/vendor-keys":
             peer = h.client_address[0] if h.client_address else ""
-            if peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1"):
+            if (peer not in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+                    and peer not in _docker_host_peers()):
                 _json(h, 403, {"error": "loopback only"})
                 return
             if h.headers.get("X-Forwarded-For"):

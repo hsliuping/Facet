@@ -102,6 +102,32 @@ class InternalKeysFixture(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertIn("proxied", payload["error"])
 
+    def test_docker_gateway_peer_is_local(self):
+        # 容器部署：宿主机经 docker-proxy 访问发布端口，容器内对端是
+        # 网桥默认网关而非 127.0.0.1；解析 /proc/net/route 应把它认成本机。
+        import facet.gateway.server as server_mod
+        route = self.tmp.name + "/route"
+        Path(route).write_text(
+            "Iface\tDestination\tGateway\n"
+            "eth0\t00000000\t010013AC\t0003\n"
+            "eth0\t000013AC\t00000000\t0001\n",
+            encoding="utf-8")
+        old = server_mod._ROUTE_FILE
+        server_mod._ROUTE_FILE = Path(route)
+        try:
+            self.assertEqual(server_mod._docker_host_peers(), {"172.19.0.1"})
+        finally:
+            server_mod._ROUTE_FILE = old
+
+    def test_missing_route_file_yields_no_extra_peers(self):
+        import facet.gateway.server as server_mod
+        old = server_mod._ROUTE_FILE
+        server_mod._ROUTE_FILE = Path(self.tmp.name) / "no-such-route"
+        try:
+            self.assertEqual(server_mod._docker_host_peers(), set())
+        finally:
+            server_mod._ROUTE_FILE = old
+
 
 if __name__ == "__main__":
     unittest.main()
