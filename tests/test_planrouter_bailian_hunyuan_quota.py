@@ -58,7 +58,10 @@ def fake_run(stdout: str = "", stderr: str = "", returncode: int = 0):
 
 class BailianBalanceTests(unittest.TestCase):
     def test_parses_string_data_and_signs_request(self):
-        opener = fake_urlopen({"Code": "Success", "Data": json.dumps({
+        # Live BSS reply shape (2026-11): Code "200" + Success true, not the
+        # doc's "Success" string — the parser must not gate on Code.
+        opener = fake_urlopen({"Message": "success", "Code": "200",
+                               "Success": True, "Data": json.dumps({
             "AvailableAmount": "123.45", "AvailableCashAmount": "100.00",
             "CreditAmount": 50, "Currency": "CNY"})})
         plan = bailian_quota.fetch_balance("ak-id", "ak-secret",
