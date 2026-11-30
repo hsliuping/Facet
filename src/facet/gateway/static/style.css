@@ -333,7 +333,15 @@ tr:last-child td { border-bottom: none; }
 .pick.missing { border-color: var(--warn); }
 .pick.missing small { color: var(--warn); }
 .pick-note { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; }
-#catalog-items { max-height: 280px; overflow: auto; display: grid; gap: 4px 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); margin: 8px 0 0; padding-right: 4px; }
+#catalog-items { max-height: 280px; overflow: auto; display: grid; gap: 4px 12px; grid-template-columns: 1fr; margin: 8px 0 0; padding-right: 4px; }
+/* Model rows: one per line, name and the 套餐 tag on the same row. */
+#catalog-items .pick { align-items: center; }
+#catalog-items .pick span { flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap; }
+#catalog-items .tag { flex: none; }
+/* #catalog-list reuses .channel-picker (chips flex), but holds block-level
+   sections: flex would shrink the items grid to min-content width. It sits
+   directly in the two-column form grid, so it must also span both columns. */
+#catalog-list { display: block; max-height: none; overflow: visible; grid-column: 1 / -1; }
 .test-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 15px; }
 .test-row input { flex: 1; min-width: 180px; }
 /* Secret inputs: masked by default; only the adjacent button reveals. */
@@ -352,6 +360,8 @@ tr:last-child td { border-bottom: none; }
   border: 1px solid var(--border); border-radius: 8px; }
 .tm-item { padding: 6px 10px; font-size: 12px; cursor: pointer; word-break: break-all; }
 .tm-item:hover { color: var(--accent); }
+.tm-item.hl { color: var(--accent); background: rgba(91, 157, 255, .10); }
+.tm-item mark { background: rgba(91, 157, 255, .28); color: inherit; border-radius: 3px; }
 .tm-empty { padding: 6px 10px; font-size: 12px; color: var(--muted); }
 .catalog-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .catalog-row .hint { flex: 1; min-width: 160px; }

@@ -6146,8 +6146,8 @@ function renderModelQuotaRows(initial, channelName = '') {
 
 // Test-model dropdown: the native <datalist> filters its suggestions by the
 // typed value, so with a value present the ▼ arrow looked dead. A custom
-// panel mirrors the mapping textarea's exposed names instead — the arrow
-// always shows every name, typing narrows it, free typing stays allowed.
+// panel always lists every mapped name and only highlights the typed value
+// (exact row + matched substring), so switching models never needs a clear.
 let testModelNames = [];
 
 function refreshTestModelList(names) {
@@ -6156,14 +6156,22 @@ function refreshTestModelList(names) {
   if (drop && !drop.hidden) renderTestModelDrop($('editor-test-model').value);
 }
 
-function renderTestModelDrop(filter) {
+function renderTestModelDrop(value) {
   const drop = $('editor-test-model-drop');
   if (!drop) return;
-  const q = (filter || '').trim().toLowerCase();
-  const hits = testModelNames.filter((m) => !q || m.toLowerCase().includes(q));
-  drop.innerHTML = hits.length
-    ? hits.map((m) => `<div class="tm-item" data-model="${esc(m)}">${esc(m)}</div>`).join('')
-    : '<div class="tm-empty">模型映射中还没有匹配的模型</div>';
+  const q = (value || '').trim().toLowerCase();
+  drop.innerHTML = testModelNames.length
+    ? testModelNames.map((m) => {
+      const hit = q ? m.toLowerCase().indexOf(q) : -1;
+      const exact = q && m.toLowerCase() === q;
+      const label = hit >= 0
+        ? `${esc(m.slice(0, hit))}<mark>${esc(m.slice(hit, hit + q.length))}</mark>${esc(m.slice(hit + q.length))}`
+        : esc(m);
+      return `<div class="tm-item${exact ? ' hl' : ''}" data-model="${esc(m)}">${label}</div>`;
+    }).join('')
+    : '<div class="tm-empty">模型映射中还没有模型</div>';
+  const hl = drop.querySelector('.tm-item.hl');
+  if (hl) hl.scrollIntoView({ block: 'nearest' });
 }
 
 function toggleTestModelDrop(force) {
