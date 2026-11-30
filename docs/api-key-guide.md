@@ -58,7 +58,7 @@
 ## 二、厂家总览
 
 <!-- ledger-stats:start -->
-> 账本登记 **23 家**（active）：**15 家**有免费额度/免费模型，**66 个**长期免费模型；一次性赠送登记合计：保守 **约 11.2 亿 tokens**（每家只算最高单模型）、领满（登记口径）**约 14.2 亿 tokens**。统计由 ledger/ 自动生成（tools/ledger/gen_docs.py，2026-11-30T07:56:51+08:00）。
+> 账本登记 **23 家**（active）：**14 家**有免费额度/免费模型，**67 个**长期免费模型；一次性赠送登记合计：保守 **约 11.2 亿 tokens**（每家只算最高单模型）、领满（登记口径）**约 14.2 亿 tokens**。统计由 ledger/ 自动生成（tools/ledger/gen_docs.py，2026-11-30T22:57:12+08:00）。
 <!-- ledger-stats:end -->
 
 | # | 厂家 | 免费 | 付费形态 | 备注 |
@@ -71,7 +71,7 @@
 | 6 | Kimi (月之暗面) | ✅ 新人15元代金券(3个月) | payg（API无订阅） | payg应加免费标注 |
 | 7 | DeepSeek | ❌ 无明确免费额度 | payg（峰谷计价） | 一致 |
 | 8 | 腾讯混元 | ✅ 开通送100万tokens(1年) | payg + token_plan(TokenHub) | **已补 token_plan 模式**：Token Plan 28/78/238/468 元/月；payg 加免费额度 100 万 tokens/1 年 |
-| 9 | 百度千帆 | ⚠️ 新人免费额度以控制台领取页为准 | payg + token_plan + 算力包 | **已补 token_plan 模式**；Token Plan 个人版五档 Mini/Lite/Standard/Pro/Max（Mini ¥4.9 为首购限时价，Standard ¥49.9）；免费额度口径以官方活动页为准 |
+| 9 | 百度千帆 | ⚠️ 仅新人¥20代金券（原100万tokens已取消） | payg + token_plan + 算力包 | **已补 token_plan 模式**；Token Plan 个人版五档 Mini/Lite/Standard/Pro/Max（Mini ¥4.9 为首购限时价，Standard ¥49.9）；2026-11-30 核实：官方文档只写 ¥20 代金券（实名后自动发放、全平台无门槛、1 个月有效），「每模型 100 万 tokens」已取消 |
 | 10 | Grok xAI | ❌ 无标准免费层（活动:数据共享换$150/月） | payg | 基本一致 |
 | 11 | OpenAI | ❌ 新账号无赠送credits | payg（订阅不含API） | 一致 |
 | 12 | Anthropic | ⚠️ 一次性$5试用 | payg（Max/Ultra订阅送API credits） | 一致；可加免费note |
@@ -730,7 +730,7 @@ Facet 已接入 MiniMax 用量查询，显示在渠道配置页渠道卡「厂�
 
 **官方入口**：[https://cloud.baidu.com/product/qianfan](https://cloud.baidu.com/product/qianfan)（控制台 [console.bce.baidu.com](https://console.bce.baidu.com)）
 
-**免费**：⚠️ 新人免费额度以控制台「领取页」为准——2026-11 复核时官网未公开固定口径（注册表历史 note 中「17 个指定模型各 100 万 tokens + 实名送 ¥20 券」为宣传语，已同步软化）。
+**免费**：仅 **¥20 代金券**——新用户实名认证后自动发放，全平台无门槛、有效期 1 个月（2026-11-30 核实：官方快速开始文档只写代金券，控制台也只见 ¥20 现金券；原「每模型 100 万 tokens」免费额度已取消）。
 
 **付费形态**：
 
@@ -756,12 +756,12 @@ Facet 已接入 MiniMax 用量查询，显示在渠道配置页渠道卡「厂�
 
 | 模式 | 协议 | 端点 | tier |
 |---|---|---|---|
-| `payg` | `openai` | `https://qianfan.baidubce.com/v2`（`/v2/models` 支撑模型自动同步） | `free`（新人免费额度以领取页为准） |
+| `payg` | `openai` | `https://qianfan.baidubce.com/v2`（`/v2/models` 支撑模型自动同步） | `paid`（免费仅 ¥20 代金券） |
 | `agent`（Token Plan） | `openai` | `https://qianfan.baidubce.com/v2/tokenplan/personal` | `paid` |
 
 **模式说明**：
 
-- `payg`：`tier: "free"`，登记 `free_quota` 100 万 tokens；实际到账额度以控制台领取页为准
+- `payg`：`tier: "paid"`，`free_kind: "voucher"`，登记 `free_quota` ¥20 代金券；无 tokens 级免费额度
 - `agent`：Token Plan 套餐，`tier: "paid"`；Key 用 Token Plan 订阅页颁发的 Key
 
 **常见模型**（Token Plan 登记）：`deepseek-v4.1-flash`、`deepseek-v4-pro-0813`、`glm-5.3`；按量端点模型以 `/v2/models` 同步结果为准。
@@ -1116,7 +1116,7 @@ Facet 会每日后台检查各厂家免费额度状态，并在 `/free-quota` �
 
 - 魔搭 ModelScope（每日 200 魔粒，绑定阿里云 +50）
 - 火山引擎方舟（剩余免费 tokens）
-- 百度千帆（新人免费额度，以领取页为准）
+- 百度千帆（新人 ¥20 代金券，无 tokens 级免费额度）
 - 智谱 GLM（Flash 系列免费）
 - 以及其他已标注 free_quota/free_limits 的厂家
 

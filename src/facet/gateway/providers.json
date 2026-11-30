@@ -498,10 +498,13 @@
           "keys_url": "https://console.bce.baidu.com/iam/#/iam/apikey/list",
           "models_url": "https://qianfan.baidubce.com/v2/models",
           "tier": "paid",
-          "free_kind": "one_time",
+          "free_kind": "voucher",
           "free_quota": {
-            "tokens": 1000000,
-            "period": "total"
+            "amount": 20,
+            "currency": "CNY"
+          },
+          "free_limits": {
+            "note": "新用户实名认证后送 ¥20 代金券（全平台无门槛，有效期 1 个月）；原「每模型 100 万 tokens」免费额度已于 2026-11 核实取消，以控制台「代金券」页为准"
           },
           "models": []
         }

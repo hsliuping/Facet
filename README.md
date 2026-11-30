@@ -145,7 +145,7 @@ docker run -d --name facet -p 8787:8787 \
   `ROUTER_ADMIN_KEY` 时随机生成管理密钥，只在日志打印一次（`docker logs facet`），
   登录后到「管理密钥」修改。
 <!-- ledger-stats:start -->
-  预置渠道 **15** 个（其中 **12 个**带免费额度），由 ledger/ 自动生成（tools/ledger/gen_seed.py，2026-11-30T07:56:51+08:00）。
+  预置渠道 **14** 个（其中 **12 个**带免费额度），由 ledger/ 自动生成（tools/ledger/gen_seed.py，2026-11-30T22:57:12+08:00）。
 <!-- ledger-stats:end -->
 - 镜像 tag：`:latest` 跟随最新正式版；`:1.0.4` 锁定当前版本。
 

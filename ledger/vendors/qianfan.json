@@ -8,14 +8,7 @@
   "auth": {
     "type": "bearer"
   },
-  "free_quota": {
-    "per_model": {
-      "ernie-5.5-flash-preview": {
-        "tokens": 1000000,
-        "expires": null
-      }
-    }
-  },
+  "free_quota": {},
   "models": [
     {
       "id": "ernie-5.5-flash-preview",
@@ -57,17 +50,12 @@
       "protocol": "openai",
       "base_url": "https://qianfan.baidubce.com/v2",
       "free": {
-        "kind": "one_time",
+        "kind": "voucher",
         "grants": [
           {
-            "tokens": 1000000,
-            "expires": null,
-            "conditions": "新人免费额度以控制台领取页为准（历史口径 17 模型×100 万）",
-            "method": "控制台领取"
+            "conditions": "新用户实名认证后送 ¥20 代金券，全平台无门槛、有效期 1 个月；原「每模型 100 万 tokens」免费额度已于 2026-11-30 核实取消",
+            "method": "实名认证后自动发放"
           }
-        ],
-        "models": [
-          "ernie-5.5-flash-preview"
         ]
       },
       "models": [
@@ -82,9 +70,10 @@
       }
     }
   ],
-  "notes": "新人免费额度以控制台领取页为准（历史活动口径 17 模型 × 100 万）；历史 8000 万/90 天活动已于 2026-07-14 结束",
-  "verified_at": "2026-11-27T12:00:00+08:00",
+  "notes": "官方快速开始文档（2026-11-30 核实）新用户口径现为：实名认证后送 20 元代金券（全平台无门槛、有效期 1 个月），未再提每模型 100 万 tokens；控制台实际也只见 20 元现金券（用户 2026-11-30 观察）。第三方聚合页仍有「17 模型×100 万、3 个月」旧口径（标注以控制台为准，或需先开通免费额度协议），实际以控制台「免费额度」页为准。另百度 2026-04-18 起取消低阶模型「永久免费不限量」。历史 8000 万/90 天活动已于 2026-07-14 结束",
+  "verified_at": "2026-11-30T12:00:00+08:00",
   "sources": [
-    "https://cloud.baidu.com/doc/WENXINWORKSHOP/index.html"
+    "https://cloud.baidu.com/doc/WENXINWORKSHOP/index.html",
+    "https://bce-cdn.bj.bcebos.com/p3m/pdf/ai-cloud-share/online/WENXINWORKSHOP/WENXINWORKSHOP.pdf"
   ]
 }

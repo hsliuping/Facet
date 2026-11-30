@@ -132,25 +132,6 @@
       }
     },
     {
-      "name": "qianfan",
-      "protocol": "openai",
-      "provider": "qianfan",
-      "mode": "payg",
-      "base_url": "https://qianfan.baidubce.com/v2",
-      "api_key": "env:QIANFAN_API_KEY",
-      "enabled": false,
-      "tier": "paid",
-      "models": {
-        "auto": "ernie-5.5-flash-preview"
-      },
-      "model_quota": {
-        "ernie-5.5-flash-preview": {
-          "tokens": 1000000,
-          "period": "total"
-        }
-      }
-    },
-    {
       "name": "siliconflow",
       "protocol": "openai",
       "provider": "siliconflow",
@@ -262,7 +243,6 @@
       "nvidia",
       "opencode",
       "openrouter",
-      "qianfan",
       "siliconflow",
       "teleai",
       "volcengine",

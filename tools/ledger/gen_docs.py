@@ -124,8 +124,8 @@ def render_overview(stats: dict, generated_at: str) -> str:
         f"另有每日循环额度与 **{stats['free_models']} 个长期免费模型**，"
         f"不占 token 总量。\n\n"
         f"> 本段由 [tools/ledger/gen_docs.py](../tools/ledger/gen_docs.py) 于 "
-        f"{generated_at} 从 ledger/ 生成；宣传口径（合计约 11.5 亿、领满约 "
-        f"16.6 亿）含登记表未逐模型细化的「每模型各领一份」额度，见第六节。"
+        f"{generated_at} 从 ledger/ 生成；宣传口径（合计约 11.4 亿、领满约 "
+        f"16.4 亿）含登记表未逐模型细化的「每模型各领一份」额度，见第六节。"
     )
 
 
