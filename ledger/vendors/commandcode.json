@@ -17,6 +17,10 @@
       "tier": "free"
     },
     {
+      "id": "flint-v1.0:free",
+      "tier": "free"
+    },
+    {
       "id": "crouton-alpha",
       "tier": "free"
     },
@@ -37,24 +41,27 @@
         "kind": "daily",
         "models": [
           "glyph-cluster:free",
+          "flint-v1.0:free",
           "crouton-alpha",
           "inkling-2-small:free"
         ],
         "limits": {
           "rpd": 1000,
-          "note": "glyph-cluster:free / crouton-alpha 各 1000 请求/天；inkling-2-small:free 200/天"
+          "note": "glyph-cluster:free / flint-v1.0:free 各 1000 请求/天（官网定价页 2026-11-30 核实；均为预览期产品，随时下线）；需账户有 ≥$1 credits 才能开会话，且官网最低充值 $5；crouton-alpha / inkling-2-small:free 仅见于 API models 清单，官方定价页未列额度，200/天 未核实"
         }
       },
       "models": [
         "glyph-cluster:free",
+        "flint-v1.0:free",
         "crouton-alpha",
         "inkling-2-small:free"
       ],
       "evidence": {
         "urls": [
-          "https://commandcode.ai/docs/resources/pricing-limits"
+          "https://commandcode.ai/docs/resources/pricing-limits",
+          "https://commandcode.ai/docs/provider"
         ],
-        "verified_at": "2026-11-28"
+        "verified_at": "2026-11-30"
       }
     },
     {
@@ -82,6 +89,18 @@
           "price": 20,
           "currency": "USD",
           "period": "month"
+        },
+        {
+          "name": "Max 10x",
+          "price": 100,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Max 20x",
+          "price": 200,
+          "currency": "USD",
+          "period": "month"
         }
       ],
       "free": {
@@ -89,10 +108,11 @@
       },
       "evidence": {
         "urls": [
-          "https://commandcode.ai/docs/resources/pricing-limits"
+          "https://commandcode.ai/docs/resources/pricing-limits",
+          "https://commandcode.ai/docs/provider"
         ],
-        "verified_at": "2026-11-28",
-        "notes": "另有 Provider $15（按量 API）/ Max 系 / Team / Enterprise 档未核实价格。"
+        "verified_at": "2026-11-30",
+        "notes": "API 计费口径（官方 Provider API 文档原文）：API 请求只从 credits 扣款；Go 档套餐额度（allowance）永不支付 API 请求，仅 CLI/Studio 生效；GOAT 及以上套餐才含 API access（套餐额度可抵 API）。旧版登记的『Provider $15/月』档已核实当前官网不存在。"
       }
     },
     {
@@ -106,16 +126,18 @@
       },
       "evidence": {
         "urls": [
-          "https://commandcode.ai/docs/resources/pricing-limits"
+          "https://commandcode.ai/docs/resources/pricing-limits",
+          "https://commandcode.ai/docs/provider"
         ],
-        "verified_at": "2026-11-28",
-        "notes": "一次性充值 credits 按量扣费、永不过期；支持支付宝/微信/加密币。"
+        "verified_at": "2026-11-30",
+        "notes": "一次性充值 credits 按量扣费、永不过期；支持支付宝/微信/加密币；最低充值 $5（高于免费模型会话所需的 $1 credits 门槛）。"
       }
     }
   ],
-  "notes": "glyph-cluster:free / crouton-alpha 各约 1000 请求/天，inkling-2-small:free 约 200/天（速率限制）",
-  "verified_at": "2026-11-27T12:00:00+08:00",
+  "notes": "2026-11-30 核实：免费模型 glyph-cluster:free / flint-v1.0:free 各 1000 请求/天，但均为预览期产品（stealth preview / free tier 期间），且需账户 ≥$1 credits（最低充值 $5）才能开免费模型会话；Go $1/月套餐额度不抵 API。综合性价比低于硅基流动/百炼/混元等已有免费层，不推荐为 Facet 购买。",
+  "verified_at": "2026-11-30T18:00:00+08:00",
   "sources": [
-    "https://docs.commandcode.ai"
+    "https://docs.commandcode.ai",
+    "https://commandcode.ai/docs/provider"
   ]
 }

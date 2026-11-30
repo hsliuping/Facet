@@ -76,7 +76,7 @@
 | 11 | OpenAI | ❌ 新账号无赠送credits | payg（订阅不含API） | 一致 |
 | 12 | Anthropic | ⚠️ 一次性$5试用 | payg（Max/Ultra订阅送API credits） | 一致；可加免费note |
 | 13 | OpenCode | ✅ 12+免费模型 | payg + agent_plan(Go订阅) | Go $10/月、Go Plus $40/月、Go Teams $20/人/月；v2 文档含 console.opencode.ai/inference 域名变体 |
-| 14 | Command Code | ✅ 免费模型1000请求/天 | 套餐订阅（Provider $15/月，含 $15 额度按量扣） | 免费模型随 agent 套餐 models 清单下发（tier: free） |
+| 14 | Command Code | ⚠️ 免费模型 1000 请求/天（预览期，需 ≥$1 credits 开户、最低充值 $5，**不推荐为 Facet 购买**） | 套餐订阅（Go $1/月起；GOAT $10/月起才含 API 额度；API 计费走 credits） | Go 套餐额度仅 CLI/Studio，API 不抵扣；GOAT 及以上套餐额度可抵 API；免费模型为预览期产品随时下线（2026-11-30 核实更新） |
 | 15 | LLM7 | ✅ 60次/分·250/时·10万tokens/24h | Pro $12/月订阅 | Pro $12/月 为官网订阅档，注册表仅登记免费 payg 模式（见 6.3） |
 | 16 | NVIDIA NIM | ✅ 免费层=速率限制（约 40 RPM，控制台右上角显示） | ❌ 无按量付费通道；提额需付费部署/自托管 | 免费层是速率限制非 credits；10,000 请求/日为页面嵌入值、非官方承诺 |
 | 17 | OpenRouter | ✅ :free模型50→1000次/天 | payg（预付credits，5.5%手续费） | 一致 |
@@ -1024,22 +1024,25 @@ Console 上的用量页长这样，Facet 展示的就是同一口径的数据：
    ![Command Code 官网首页：为开源模型而生的编程智能体，立即安装 / Sign up 入口](images/api-key-guide/commandcode-01.png)
 2. 登录后进入 **Studio** 首页：欢迎条、今日 / 本周 / 本月用量与 Command Code CLI 安装命令；
    ![Command Code Studio 首页：欢迎回来、用量统计与 Command Code CLI 安装说明](images/api-key-guide/commandcode-02.png)
-3. 左侧 **概览** 核对免费层：Free 套餐 $0.00，免费模型 `glyph-cluster-free`（1000 请求/天）、`inkling-2-small-free`（200 请求/天）等；下方套餐卡 GO $1/月、GOAT $10/月、MAX $100/月——**这些档没有 API 权限**，Facet 要用必须选 Provider（下一步）；
-   ![Command Code「概览」页：Free 套餐 $0.00、免费模型列表与 GO / GOAT / MAX 套餐卡](images/api-key-guide/commandcode-03.png)
-4. 左侧 **账单 / 模型服务** 选 **Provider $15/月**（+ $1.01 支付手续费，含 $15 永不过期额度，按量扣；季付 / 年付有折扣），完成支付后才开放 API 权限；
-   ![Command Code「模型服务」页：一个 API，调用所有模型，Provider $15/月付费服务卡与支付说明](images/api-key-guide/commandcode-04.png)
+3. 左侧 **概览 / 定价页** 核对套餐（2026-11-30 官网口径）：**Go $1/月**（送 $10 credits/月，~9K 请求）、**GOAT $10/月**、**Pro $20/月**、**Max 10× $100 / Max 20× $200/月**、**MOAT $10/月**（按量，credits/CLI/Provider API 均享折扣）。关键计费规则：
+   - **API 请求只从 credits 扣款**；Go 档的套餐额度（allowance）**永不支付 API 请求**，只在 CLI/Studio 里生效；
+   - **GOAT 及以上套餐才含 API access**（套餐额度可抵 API 费用）；
+   - 免费模型 `glyph-cluster:free`（1000 请求/天，stealth preview 期间）、`flint-v1.0:free`（free tier 期间）虽是 $0，但**要求账户有 ≥$1 credits 才能开会话**，而官网**最低充值 $5**；
+   ![Command Code「概览」页：Free 套餐、免费模型列表与套餐卡（截图可能随官网改版变化，价格以官网为准）](images/api-key-guide/commandcode-03.png)
+4. **不推荐为 Facet 购买**：免费模型是预览期产品（随时下线），入门口径为「$1 credits 门槛 + 最低充值 $5」，性价比低于硅基流动 / 百炼 / 混元等已有免费层。如确需 API 访问：**充值 credits（最低 $5，按量扣、永不过期）或订阅 GOAT $10/月起**；
+   ![Command Code「模型服务」页：付费服务卡（截图可能随官网改版变化）](images/api-key-guide/commandcode-04.png)
 5. 左侧 **API 密钥** → 右上「**生成 API 密钥**」，创建并立即复制；
    ![Command Code「API 密钥」页：生成 API 密钥按钮与用户 API 密钥列表（Key 打码）](images/api-key-guide/commandcode-05.png)
 6. 把 Key 填进 Facet 渠道（协议 `openai`，端点见下）保存。
 
 **渠道参数**：协议 `openai`，端点 `https://api.commandcode.ai/provider/v1`。
 
-**模式说明**：
+**模式说明**（2026-11-30 按官网核实更新）：
 
-- `agent`：套餐订阅（注册表登记的唯一模式，`tier: "free"`），Provider $15/月 + $1.01 手续费，含 $15 永不过期额度，按量扣；免费模型随套餐 `models` 清单下发（如 glyph-cluster:free 1000 requests/天、crouton-alpha 1000 requests/天、inkling-2-small:free 200 requests/天），无需额外配置即可使用
+- `agent`：套餐订阅（注册表登记的唯一模式）。Go $1/月套餐额度仅 CLI/Studio 生效；API 走 credits（Go 档需充值）；GOAT $10/月起套餐额度可抵 API。免费模型 `glyph-cluster:free`（1000 请求/天）与 `flint-v1.0:free` 随套餐 `models` 清单下发，但**需账户 ≥$1 credits 才能开会话**（最低充值 $5）——预览期产品，随时下线
 - `coding` / `coding_plan`：可选，视用户需求
 
-**⚠️ 备注**：注册表仅登记 `agent` 模式（免费模型在 agent 的 models 清单中），无独立 `payg` mode。
+**⚠️ 备注**：注册表仅登记 `agent` 模式（免费模型在 agent 的 models 清单中），无独立 `payg` mode；旧版引导中的「Provider $15/月」档已核实不存在，勿按旧截图购买。
 
 ---
 

@@ -7039,33 +7039,30 @@ async function rebindEmbedding(model) {
 }
 
 async function saveConfig() {
-  try {
-    const result = await api('/api/config', { method: 'POST', body: state.config });
-    await loadConfig();
-    await loadState();
-    toast(`已保存并热加载：${result.channels} 个渠道，${result.routes.length} 条链`);
-    return true;
-  } catch (err) {
-    // 409 版本冲突：页面打开期间配置被其他操作改过（另一个标签页保存、
-    // 运行时自动停用渠道、升级迁移等）。拿服务器最新版本号后按当前页面
-    // 内容重试一次——否则页面永远带着旧版本号，之后每次自动保存都会失败。
-    if (/version mismatch/i.test(err.message)) {
-      try {
+  // 409 版本冲突：页面打开期间配置被其他操作改过（另一个标签页保存、
+  // 运行时自动停用渠道、订阅同步等）。这些改动会连续发生，所以不是重试
+  // 一次就够——最多尝试 3 次，每次重新拉取最新版本号再按当前页面内容提交。
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const result = await api('/api/config', { method: 'POST', body: state.config });
+      await loadConfig();
+      await loadState();
+      toast(`已保存并热加载：${result.channels} 个渠道，${result.routes.length} 条链` +
+        (attempt ? '（配置曾被其他操作更新，已按当前页面内容覆盖）' : ''), attempt ? 'warn' : 'ok');
+      return true;
+    } catch (err) {
+      if (attempt < 2 && /version mismatch/i.test(err.message)) {
         const fresh = await api('/api/config');
-        state.config._version = fresh && fresh._version;
-        const result = await api('/api/config', { method: 'POST', body: state.config });
-        await loadConfig();
-        await loadState();
-        toast(`已保存并热加载：${result.channels} 个渠道，${result.routes.length} 条链（配置曾被其他操作更新，已按当前页面内容覆盖）`, 'warn');
-        return true;
-      } catch (err2) {
-        toast('配置未保存：' + err2.message, 'bad');
-        return false;
+        if (fresh && fresh._version) state.config._version = fresh._version;
+        await new Promise((r) => setTimeout(r, 500));
+        continue;
       }
+      toast('配置未保存：' + err.message + '（改动仍在页面中，保持页面会再次自动保存）', 'bad');
+      return false;
     }
-    toast('配置未保存：' + err.message + '（改动仍在页面中，保持页面会再次自动保存）', 'bad');
-    return false;
   }
+  toast('配置未保存：多次版本冲突（配置正被其他操作连续修改），请稍后再试', 'bad');
+  return false;
 }
 
 function bindEvents() {
