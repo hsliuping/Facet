@@ -1,7 +1,7 @@
 """Playwright E2E 用例：WP4-H API Keys
 
 [H1] 生成新 API Key → 列表出现 + 用该 key 调 /v1/models 返回 200 + 后端落盘断言
-[H1] 明文仅展示一次：产品目前不满足（renderApiKeys 始终渲染完整明文），标 xfail
+[H1] 明文默认打码（12 圆点），data-copy 仍携带完整 Key 供复制；点「显示」才展开
 """
 from __future__ import annotations
 
@@ -34,9 +34,11 @@ def test_h1_create_api_key_and_call_models(console, api, gateway_server, data_di
     """[H1] 生成新 API Key → 列表出现 + 明文可取 + Bearer 调 /v1/models 200 + 落盘断言"""
     key = _create_key(console, "e2e-key")
 
-    # UI 断言：行内名称、启用状态与明文一致
+    # UI 断言：行内名称、启用状态；明文按设计默认打码（固定 12 圆点），
+    # data-copy 仍携带完整 Key 供点击复制，断言不依赖可见明文。
     row = console.el("#api-keys-body tr").filter(has_text="e2e-key")
-    expect(row.locator("code[data-copy]")).to_have_text(key)
+    expect(row.locator("code[data-copy]")).to_have_text("••••••••••••")
+    expect(row.locator("code[data-copy]")).to_have_attribute("data-copy", key)
     expect(row).to_contain_text("启用")
 
     # 后端断言 1：/api/keys 返回同一 key
@@ -66,14 +68,8 @@ def test_h1_create_api_key_and_call_models(console, api, gateway_server, data_di
 
 
 @pytest.mark.mutating
-@pytest.mark.xfail(
-    reason="产品缺陷：app.js renderApiKeys 始终以完整明文渲染 Key"
-           "（<code data-copy=\"r.key\">r.key</code>），且 GET /api/keys 返回完整明文，"
-           "重新打开面板后明文仍可见，不满足“明文仅展示一次”",
-    strict=False,
-)
 def test_h1_key_masked_after_reopen(console):
-    """[H1] 明文仅展示一次：重新打开面板后应为掩码或不可见（当前产品不满足，xfail）"""
+    """[H1] 明文默认打码：重新打开面板后显示固定 12 圆点，data-copy 仍携带完整 Key"""
     key = _create_key(console, "e2e-mask-check")
 
     # 离开再重新进入 API Keys 面板（重新拉取 /api/keys 渲染）
@@ -82,5 +78,7 @@ def test_h1_key_masked_after_reopen(console):
 
     row = console.el("#api-keys-body tr").filter(has_text="e2e-mask-check")
     expect(row).to_have_count(1)
-    # 渲染层断言：重新打开后不应再展示完整明文
-    expect(row.locator("code").first).not_to_contain_text(key)
+    # 渲染层断言：重新打开后仍是圆点掩码，不展示完整明文
+    expect(row.locator("code").first).to_have_text("••••••••••••")
+    # 复制通道不受打码影响
+    expect(row.locator("code").first).to_have_attribute("data-copy", key)

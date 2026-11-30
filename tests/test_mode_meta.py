@@ -25,7 +25,7 @@ from facet.gateway.mode_meta import (
     requires_checkin_of,
 )
 
-# ── 32-mode 显式分类锁定表（第二步：注册表全部声明显式 free_kind）──────
+# ── 33-mode 显式分类锁定表（第二步：注册表全部声明显式 free_kind）──────
 # (free_kind, free_kinds, cred_kind, requires_checkin, quota_capability)
 EXPECTED = {
     "volcengine/coding": ("none", ["none"], "aksk", False, "none"),
@@ -56,6 +56,7 @@ EXPECTED = {
     "minimax/payg": ("none", ["none"], "key", False, "key_api"),
     "minimax/agent": ("none", ["none"], "key", False, "key_api"),
     "teleai/payg": ("one_time", ["one_time"], "key", False, "none"),
+    "ctyun-tokenhub/payg": ("one_time", ["one_time"], "key", False, "none"),
     # 免费层速率随模型浮动 → daily（PPT「每日循环」表）。
     "google/payg": ("daily", ["daily"], "key", False, "none"),
     # 主类 forever（25+ 个 :free 模型）；副类 daily 来自 rpd:50 文档限额。

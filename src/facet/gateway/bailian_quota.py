@@ -6,12 +6,16 @@ Two separate credential planes:
    ``business.aliyuncs.com`` with the RAM AccessKey pair (Aliyun RPC
    HMAC-SHA1 signature, Version 2017-12-14). The account-wide wallet:
 
-    {"Code": "Success", "Data": "{\\"AvailableAmount\\": \\"123.45\\",
+    {"Message": "success", "Code": "200", "Success": true,
+     "Data": "{\\"AvailableAmount\\": \\"123.45\\",
      \\"AvailableCashAmount\\": \\"100.00\\", \\"CreditAmount\\": 50,
      \\"Currency\\": \\"CNY\\"}"}
 
    ``Data`` arrives as a JSON string (older responses) or an object;
-   both are accepted. Requires the RAM user to hold
+   both are accepted. ``Code`` varies across doc revisions ("Success"
+   in older examples, "200" live), so success is decided by whether
+   ``Data`` carries amounts — ``Code``/``Message`` only feed errors.
+   Requires the RAM user to hold
    ``bss:DescribeAcccount`` (AliyunBSSReadOnlyAccess).
 
 2) Token Plan (agent mode) — the official ``bl`` CLI
@@ -114,9 +118,9 @@ def fetch_balance(access_key_id: str, access_key_secret: str,
         raise RuntimeError(f"请求失败：{str(exc)[:200]}") from None
     if not isinstance(payload, dict):
         raise RuntimeError("响应不是 JSON 对象")
-    code = str(payload.get("Code") or "")
-    if code and code != "Success":
-        raise RuntimeError(str(payload.get("Message") or f"BSS 返回 {code}")[:160])
+    # Success is decided by whether Data carries amounts: the BSS Code
+    # varies across revisions ("Success" in older docs, "200" live), so a
+    # string comparison would misjudge a valid "200" reply as a failure.
     data = payload.get("Data")
     if isinstance(data, str):
         try:
@@ -124,7 +128,9 @@ def fetch_balance(access_key_id: str, access_key_secret: str,
         except ValueError:
             data = None
     if not isinstance(data, dict):
-        raise RuntimeError("响应缺少余额数据")
+        code = str(payload.get("Code") or "")
+        raise RuntimeError(str(payload.get("Message")
+                              or f"BSS 返回 {code or '未知错误'}")[:160])
     balance = _num(data.get("AvailableAmount"))
     if balance is None:
         balance = _num(data.get("AvailableCashAmount"))

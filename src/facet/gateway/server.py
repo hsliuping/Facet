@@ -1539,6 +1539,7 @@ class App:
         self.maintenance_runner: "MaintenanceRunner | None" = None
         self.free_align_runner: "FreeAlignRunner | None" = None
         self.free_verify_runner: "FreeVerifyRunner | None" = None
+        self.capability_verify_runner: "CapabilityVerifyRunner | None" = None
         self.watch_runner: "WatchRunner | None" = None
         self.modelscope_checkin_runner: "ModelScopeCheckinRunner | None" = None
         self.benchmark_refresh_runner: "BenchmarkRefreshRunner | None" = None
