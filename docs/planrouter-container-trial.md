@@ -117,6 +117,16 @@ unhealthy / exited / 缺失；失败请求较上次快照激增。报告策略�
   ```
 
   校验一致性：容器内比对两份 JSON（规范化后应完全相同），不一致即说明 overlay 陈旧
+- **改 `docs/` 下使用手册必须同步进容器**：控制台「使用文档」面板读容器内
+  `/opt/facet/gateway/docs/api-key-guide.md`（`/api/guide` 每次实时读文件、无缓存）。
+  只改仓库 `docs/` 而不同步容器，前端按厂家小节标题定位失败会回退显示整本手册开头
+  （实测：电信拆分改了 §4.12 标题后漏同步，teleAI 面板因此打开的是全文）。同步：
+
+  ```
+  docker cp docs/api-key-guide.md facet-router:/opt/facet/gateway/docs/api-key-guide.md
+  ```
+
+  本地 / 服务器多端都要分别 cp；改完刷新控制台即生效，无需重启
 - **常用命令**（本机 docker 需非沙箱执行；Docker Desktop 用 WMI
   `Win32_Process.Create` 拉起以脱离命令进程树）：
 
