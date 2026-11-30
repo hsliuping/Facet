@@ -3,7 +3,7 @@
   "name": "智谱 GLM",
   "region": "cn",
   "endpoints": {
-    "openai": "https://open.bigmodel.cn/api/coding/paas/v4"
+    "openai": "https://open.bigmodel.cn/api/paas/v4"
   },
   "auth": {
     "type": "bearer"

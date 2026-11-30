@@ -3,7 +3,7 @@
   "name": "腾讯元宝（混元）",
   "region": "cn",
   "endpoints": {
-    "openai": "https://tokenhub.tencentmaas.com/plan/v3"
+    "openai": "https://tokenhub.tencentmaas.com/v1"
   },
   "auth": {
     "type": "bearer"

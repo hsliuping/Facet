@@ -3,7 +3,7 @@
   "name": "百度千帆",
   "region": "cn",
   "endpoints": {
-    "openai": "https://qianfan.baidubce.com/v2/tokenplan/personal"
+    "openai": "https://qianfan.baidubce.com/v2"
   },
   "auth": {
     "type": "bearer"

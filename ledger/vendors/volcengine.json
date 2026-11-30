@@ -3,7 +3,7 @@
   "name": "火山引擎方舟",
   "region": "cn",
   "endpoints": {
-    "openai": "https://ark.cn-beijing.volces.com/api/coding/v3"
+    "openai": "https://ark.cn-beijing.volces.com/api/v3"
   },
   "auth": {
     "type": "bearer"
