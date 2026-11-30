@@ -3057,6 +3057,12 @@ class App:
                     f"please refresh and re-apply your changes"
                 )
         merged = merge_secrets(raw, self.raw)
+        # 掩码占位符绝不允许上线或落盘：编辑器回显的 *** 若无旧密钥可继承，
+        # 视为未设置——否则字面量 *** 会被当成密钥发给上游（401 根因）。
+        # 任何一次保存都会顺手把存量脏数据清掉。
+        for channel in merged.get("channels") or []:
+            if isinstance(channel, dict) and channel.get("api_key") == "***":
+                channel.pop("api_key", None)
         # The wizard flag lives server-side only: /api/setup/wizard owns it,
         # and the console always replays the setup section it fetched earlier
         # — stale by definition. Keep the in-memory truth, otherwise the

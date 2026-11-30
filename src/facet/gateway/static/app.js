@@ -6651,10 +6651,28 @@ async function showGuideOverlay(pid) {
 
 function openChannelEditor(index) {
   state.editing = index;
-  const c = index >= 0 ? state.config.channels[index] : {
+  let c = index >= 0 ? state.config.channels[index] : {
     name: '', protocol: 'openai', base_url: '', api_key: '', models: { auto: '' },
     priority: 100, cooldown_minutes: 300, enabled: true, rate: {}, tier: '', tiers: {},
   };
+  // 注册表联动纠偏：注册表修正 base_url 不会回填已保存的渠道，存量渠道可能
+  // 存着「计费模式=A + 另一模式 B 的 base_url」这种互相矛盾的值（编辑器只按
+  // 存储值预填，不切模式就永远不会联动）。打开编辑器时若 base_url 与同厂家
+  // 其他模式的 base_url 完全一致，视为跨模式遗留值，按当前计费模式纠正并
+  // 提示；与所有模式都不同的视为用户自定义端点，保持不动。
+  if (index >= 0 && c.provider && c.mode) {
+    const p = (state.providers || []).find((x) => x.id === c.provider);
+    const mode = p?.modes?.[c.mode];
+    if (p && mode?.base_url && c.base_url && c.base_url !== mode.base_url) {
+      const stale = Object.entries(p.modes || {}).some(([key, m]) =>
+        key !== c.mode && m.base_url && m.base_url === c.base_url);
+      if (stale) {
+        const oldUrl = c.base_url;
+        c = { ...c, base_url: mode.base_url };
+        toast(`已按计费模式把 base_url 从 ${oldUrl} 纠正为 ${mode.base_url}，保存后生效`, 'ok');
+      }
+    }
+  }
   const rate = c.rate || {};
   openModal(index >= 0 ? '编辑渠道' : '新增渠道', `
     <form id="editor-form">
