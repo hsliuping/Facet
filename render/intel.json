@@ -1,6 +1,6 @@
 {
   "_generated": "GENERATED — do not edit by hand; rendered from ledger/ by tools/ledger/render.py",
-  "generated_at": "2026-11-28T15:10:02+08:00",
+  "generated_at": "2026-11-30T12:01:26+08:00",
   "activities": [
     {
       "id": "act-20261127-teleai-0yuan",
@@ -167,6 +167,668 @@
       "kind": "activity_added",
       "field": "act-20261127-teleai-0yuan",
       "ref": "act-20261127-teleai-0yuan"
+    }
+  ],
+  "channels": [
+    {
+      "vendor": "anthropic",
+      "vendor_name": "Anthropic 直连",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "voucher"
+    },
+    {
+      "vendor": "bailian",
+      "vendor_name": "阿里云百炼",
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 39,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Essential",
+          "price": 79,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Standard",
+          "price": 139,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 312,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "bailian",
+      "vendor_name": "阿里云百炼",
+      "type": "token_plan",
+      "label": "Token Plan 团队版（坐席）",
+      "status": "active",
+      "plans": [
+        {
+          "name": "团队版·标准坐席",
+          "price": 150,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "团队版·高级坐席",
+          "price": 550,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "团队版·尊享坐席",
+          "price": 1298,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "bailian",
+      "vendor_name": "阿里云百炼",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "commandcode",
+      "vendor_name": "Command Code",
+      "type": "free",
+      "label": "免费模型",
+      "status": "active",
+      "plans": [],
+      "free_kind": "daily"
+    },
+    {
+      "vendor": "commandcode",
+      "vendor_name": "Command Code",
+      "type": "subscription",
+      "label": "套餐 API",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Go",
+          "price": 1,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "GOAT",
+          "price": 10,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 20,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "commandcode",
+      "vendor_name": "Command Code",
+      "type": "pack",
+      "label": "一次性充值 credits",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "ctyun-tokenhub",
+      "vendor_name": "中国电信·天翼云星辰TokenHub",
+      "type": "payg",
+      "label": "按量计费 + 一次性试用额度包（账本模式）",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "deepseek",
+      "vendor_name": "DeepSeek",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "google",
+      "vendor_name": "Google AI Studio",
+      "type": "payg",
+      "label": "免费额度",
+      "status": "active",
+      "plans": [],
+      "free_kind": "daily"
+    },
+    {
+      "vendor": "hunyuan",
+      "vendor_name": "腾讯元宝（混元）",
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Hy Token Plan 28",
+          "price": 28,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Hy Token Plan 78",
+          "price": 78,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Hy Token Plan 238",
+          "price": 238,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Hy Token Plan 468",
+          "price": 468,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "通用 Token Plan 39",
+          "price": 39,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "通用 Token Plan 99",
+          "price": 99,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "通用 Token Plan 299",
+          "price": 299,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "通用 Token Plan 599",
+          "price": 599,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "hunyuan",
+      "vendor_name": "腾讯元宝（混元）",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "hunyuan",
+      "vendor_name": "腾讯元宝（混元）",
+      "type": "pack",
+      "label": "预付费资源包",
+      "status": "active",
+      "plans": [
+        {
+          "name": "资源包（1 万点示例档）",
+          "price": 100,
+          "currency": "CNY",
+          "period": "one_time"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "llm7",
+      "vendor_name": "LLM7",
+      "type": "payg",
+      "label": "免费注册",
+      "status": "active",
+      "plans": [],
+      "free_kind": "daily"
+    },
+    {
+      "vendor": "llm7",
+      "vendor_name": "LLM7",
+      "type": "subscription",
+      "label": "Pro 订阅",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Pro",
+          "price": 12,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "minimax",
+      "vendor_name": "MiniMax",
+      "type": "token_plan",
+      "label": "Token Plan",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "minimax",
+      "vendor_name": "MiniMax",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "modelscope",
+      "vendor_name": "魔搭 ModelScope",
+      "type": "free",
+      "label": "免费推理（API-Inference）",
+      "status": "active",
+      "plans": [],
+      "free_kind": "daily"
+    },
+    {
+      "vendor": "moonshot",
+      "vendor_name": "Kimi",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "voucher"
+    },
+    {
+      "vendor": "nvidia",
+      "vendor_name": "NVIDIA NIM",
+      "type": "free",
+      "label": "免费层",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
+    },
+    {
+      "vendor": "openai",
+      "vendor_name": "OpenAI 直连",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "opencode",
+      "vendor_name": "OpenCode",
+      "type": "payg",
+      "label": "按量付费（Models）",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
+    },
+    {
+      "vendor": "opencode",
+      "vendor_name": "OpenCode",
+      "type": "agent_plan",
+      "label": "Go 订阅套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Go",
+          "price": 10,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Go Plus",
+          "price": 40,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Go Teams",
+          "price": 20,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "openrouter",
+      "vendor_name": "OpenRouter",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
+    },
+    {
+      "vendor": "qianfan",
+      "vendor_name": "百度千帆",
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Standard",
+          "price": 49.9,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "qianfan",
+      "vendor_name": "百度千帆",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "siliconflow",
+      "vendor_name": "硅基流动 SiliconFlow",
+      "type": "payg",
+      "label": "按量付费（含永久免费模型）",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
+    },
+    {
+      "vendor": "teleai",
+      "vendor_name": "中国电信·天翼AI开放平台（teleAI）",
+      "type": "payg",
+      "label": "一次性试用额度包（账本模式）",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "teleai",
+      "vendor_name": "中国电信·天翼AI开放平台（teleAI）",
+      "type": "coding_plan",
+      "label": "编程套餐",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "volcengine",
+      "vendor_name": "火山引擎方舟",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "one_time"
+    },
+    {
+      "vendor": "volcengine",
+      "vendor_name": "火山引擎方舟",
+      "type": "coding_plan",
+      "label": "Coding 套餐（个人版）",
+      "status": "active",
+      "plans": [
+        {
+          "name": "个人版 Lite",
+          "price": 40,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "个人版 Pro",
+          "price": 200,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "volcengine",
+      "vendor_name": "火山引擎方舟",
+      "type": "coding_plan",
+      "label": "Coding 套餐（企业版·席位）",
+      "status": "active",
+      "plans": [
+        {
+          "name": "企业版 Team Lite",
+          "price": 120,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "企业版 Team Pro",
+          "price": 600,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "volcengine",
+      "vendor_name": "火山引擎方舟",
+      "type": "agent_plan",
+      "label": "Agent 套餐（个人版）",
+      "status": "active",
+      "plans": [
+        {
+          "name": "个人版 Small",
+          "price": 40,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "个人版 Medium",
+          "price": 200,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "个人版 Large",
+          "price": 500,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "个人版 Max",
+          "price": 1000,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "volcengine",
+      "vendor_name": "火山引擎方舟",
+      "type": "agent_plan",
+      "label": "Agent 套餐（企业版·席位）",
+      "status": "active",
+      "plans": [
+        {
+          "name": "企业版 Team Small",
+          "price": 120,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "企业版 Team Medium",
+          "price": 600,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "企业版 Team Large",
+          "price": 1500,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "企业版 Team Max",
+          "price": 3000,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "xai",
+      "vendor_name": "Grok（xAI）",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "xiaomi",
+      "vendor_name": "小米 MiMo",
+      "type": "token_plan",
+      "label": "Token Plan 套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 39,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Standard",
+          "price": 99,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 329,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Max",
+          "price": 659,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "xiaomi",
+      "vendor_name": "小米 MiMo",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "voucher"
+    },
+    {
+      "vendor": "zai",
+      "vendor_name": "Z.AI（智谱海外）",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
+    },
+    {
+      "vendor": "zai",
+      "vendor_name": "Z.AI（智谱海外）",
+      "type": "coding_plan",
+      "label": "Coding Plan 订阅",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 18,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 80,
+          "currency": "USD",
+          "period": "month"
+        },
+        {
+          "name": "Max",
+          "price": 168,
+          "currency": "USD",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "zhipu",
+      "vendor_name": "智谱 GLM",
+      "type": "coding_plan",
+      "label": "Coding 套餐",
+      "status": "active",
+      "plans": [
+        {
+          "name": "Lite",
+          "price": 118,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Pro",
+          "price": 538,
+          "currency": "CNY",
+          "period": "month"
+        },
+        {
+          "name": "Max",
+          "price": 1078,
+          "currency": "CNY",
+          "period": "month"
+        }
+      ],
+      "free_kind": "none"
+    },
+    {
+      "vendor": "zhipu",
+      "vendor_name": "智谱 GLM",
+      "type": "payg",
+      "label": "按量付费",
+      "status": "active",
+      "plans": [],
+      "free_kind": "forever"
     }
   ]
 }
