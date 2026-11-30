@@ -51,6 +51,7 @@
 | `payg` | 按量付费 | 大部分厂家 |
 | `agent` / `token_plan` | Token 包月/套餐 | xiaomi、bailian、hunyuan、qianfan、minimax |
 | `coding` / `coding_plan` | 编程套餐 | zhipu、volcengine、commandcode |
+| `*_enterprise`（`coding_enterprise` / `agent_enterprise` / `token_plan_enterprise`） | 企业版/团队版按席位订阅（计费逻辑与个人版不同，单独列模式） | volcengine、bailian |
 
 ---
 
@@ -64,7 +65,7 @@
 |---|------|------|----------|------|
 | 1 | 火山引擎方舟 | ✅ 各模型约50万tokens/模型 | payg + coding_plan + agent_plan | 一致；遗漏企业版Coding Plan |
 | 2 | 智谱 GLM | ✅ 注册送2000万tokens + Flash系列免费 | payg + coding_plan | payg应加免费标注 |
-| 3 | 阿里云百炼 | ✅ 新人每模型100万tokens(90天) | payg + token_plan | 一致；遗漏旧版Coding Plan |
+| 3 | 阿里云百炼 | ✅ 新人每模型100万tokens(90天) | payg + token_plan（含团队版坐席三档，独立计量） | 一致；遗漏旧版Coding Plan；团队版已拆为独立模式 `token_plan_enterprise` |
 | 4 | 魔搭 ModelScope | ✅ 魔粒免费（登录 200/日，绑定阿里云 +50） | 无 | 免费靠魔粒抵扣（0.5/1/2 粒/次，随模型）；**必须绑定阿里云账号**才能调用推理 API，否则一律 401 |
 | 5 | 小米 MiMo | ✅ 新人¥10体验金(40天) | payg + token_plan | payg应加免费标注 |
 | 6 | Kimi (月之暗面) | ✅ 新人15元代金券(3个月) | payg（API无订阅） | payg应加免费标注 |
@@ -245,7 +246,7 @@
 
 #### 套餐使用说明（Coding Plan / Agent Plan）
 
-Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板「订阅用量」卡里可直接看余量。**查询目前覆盖个人版套餐；企业版（席位）套餐的官方用量接口尚未核实，企业版渠道暂不显示订阅用量。**
+Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板「订阅用量」卡里可直接看余量。**查询目前覆盖个人版套餐；企业版（席位）套餐的官方用量接口尚未核实，企业版渠道暂不显示订阅用量。当前无企业版账号，企业版推理调用亦未实测（配置仅依据官网套餐页，2026-11-30）。**
 
 **Coding Plan**（编程包月）：
 
@@ -369,7 +370,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
 
 - `payg`：按量付费
 - `token_plan`：Token Plan 套餐，`tier: "paid"`，月付制，`billing: "token_plan"` 标识，`plan_key: "agent"`（对应 agent 键名）
-- `token_plan_enterprise`：Token Plan 团队版（坐席），按坐席订阅、每坐席月度 Credits 独立计量；席位分配后管理员自动生成成员独立 API Key，**端点与个人版相同**（`https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`），团队版与个人版可同时持有、独立计费；官方团队版余量查询接口未核实，控制台暂不显示订阅用量
+- `token_plan_enterprise`：Token Plan 团队版（坐席），按坐席订阅、每坐席月度 Credits 独立计量；席位分配后管理员自动生成成员独立 API Key，**端点与个人版相同**（`https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`），团队版与个人版可同时持有、独立计费；官方团队版余量查询接口未核实，控制台暂不显示订阅用量。**当前无团队版账号，推理调用未实测**（配置仅依据官网套餐页，2026-11-30）
 - `coding`：旧版 Coding Plan（可选 note）
 
 **常见模型**：`qwen-turbo`, `qwen-plus`, `qwen-max`, `embedding` 等。
