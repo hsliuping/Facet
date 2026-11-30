@@ -107,7 +107,7 @@ Subscription（套餐）──account_id──> Account
 | `note` | string | 否 | 备注 |
 
 `credentials` 的键一律使用注册表声明的环境变量名（火山 `VOLC_ACCESSKEY` / `VOLC_SECRETKEY`，
-百炼 `BAILIAN_ACCESS_KEY_ID` / `BAILIAN_ACCESS_KEY_SECRET`），不在 Python 里硬编码厂家常量。
+百炼 `ALIBABA_CLOUD_ACCESS_KEY_ID` / `ALIBABA_CLOUD_ACCESS_KEY_SECRET`），不在 Python 里硬编码厂家常量。
 若厂家未声明 `credential_envs`（匿名站、自定义厂家），允许任意非空键，作为逃生口。
 
 ### 4.2 `Channel` 增量（都可选，缺省即现状）

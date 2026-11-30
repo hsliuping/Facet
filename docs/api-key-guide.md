@@ -385,7 +385,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
   3. 添加成功后「账号管理」列表会出现这条记录（类型列显示 **RAM 用户**，含登录名称与 RAM ID），行内「权限管理」可继续细分它在空间内的模型 / 功能权限；
      ![业务空间「账号管理」列表：新增的 RAM 用户记录（类型 RAM 用户）与「权限管理」入口（打码）](images/api-key-guide/bailian-11.png)
 - 默认业务空间全部模型可调；自建业务空间还需由超级管理员在空间内为模型开通「模型调用」，否则报 `Workspace.NotAuthorised`。
-- 最后把 AK/SK 填到 Facet 百炼渠道「管理凭据 / credential_envs（`BAILIAN_ACCESS_KEY_ID`、`BAILIAN_ACCESS_KEY_SECRET`）」——它们只用于查免费额度使用量，**不是**推理调用的 `sk-` Key。
+- 最后把 AK/SK 填到 Facet 百炼渠道「管理凭据 / credential_envs（`ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET`）」——它们只用于查免费额度使用量，**不是**推理调用的 `sk-` Key。
 
 #### 套餐使用说明
 
