@@ -71,11 +71,6 @@
       "parser": "dom"
     },
     {
-      "vendor": "teleai",
-      "url": "https://www.ctyun.cn/document/11061839/11097250",
-      "parser": "dom"
-    },
-    {
       "vendor": "google",
       "url": "https://ai.google.dev/gemini-api/docs",
       "parser": "dom"
@@ -267,6 +262,21 @@
     },
     {
       "vendor": "teleai",
+      "url": "https://www.teleai.com.cn/doc/zzQgm4nVgigf0QXlSAva/aoQ0VuoNY05K2pDbyGkq",
+      "parser": "dom"
+    },
+    {
+      "vendor": "ctyun-tokenhub",
+      "url": "https://www.ctyun.cn/document/11061839/11062312",
+      "parser": "dom"
+    },
+    {
+      "vendor": "ctyun-tokenhub",
+      "url": "https://www.ctyun.cn/document/11061839/11097250",
+      "parser": "dom"
+    },
+    {
+      "vendor": "ctyun-tokenhub",
       "url": "https://www.ctyun.cn/document/11094224/11094241",
       "parser": "dom"
     },
