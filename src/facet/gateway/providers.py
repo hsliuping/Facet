@@ -29,7 +29,7 @@ OVERLAY_NAME = "providers.json"
 
 # Every vendor entry must only use these mode keys.
 MODE_KEYS = ("coding", "coding_enterprise", "agent", "agent_enterprise",
-             "payg")
+             "token_plan_enterprise", "payg")
 
 
 def _read_entries(path: Path) -> list:

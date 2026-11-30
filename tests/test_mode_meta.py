@@ -1,8 +1,8 @@
 """mode_meta 单一分类实现点的回归测试。
 
 设计文档：docs/免费与接入模式统一建模设计.md。第二步（本阶段）注册表
-35 个 mode 已全部声明显式 ``free_kind``（口径 = PPT 四类 + 主类规则
-forever > daily > one_time > voucher），下面的 35-mode 锁定表锁的就是
+36 个 mode 已全部声明显式 ``free_kind``（口径 = PPT 四类 + 主类规则
+forever > daily > one_time > voucher），下面的 36-mode 锁定表锁的就是
 显式分类结果；推断规则只为用户自定义厂家兜底。
 
 与第一步推断值不同的修正（均以 PPT 为准）：
@@ -25,7 +25,7 @@ from facet.gateway.mode_meta import (
     requires_checkin_of,
 )
 
-# ── 35-mode 显式分类锁定表（第二步：注册表全部声明显式 free_kind）──────
+# ── 36-mode 显式分类锁定表（第二步：注册表全部声明显式 free_kind）──────
 # (free_kind, free_kinds, cred_kind, requires_checkin, quota_capability)
 EXPECTED = {
     "volcengine/coding": ("none", ["none"], "aksk", False, "none"),
@@ -38,6 +38,10 @@ EXPECTED = {
     "bailian/payg": ("one_time", ["one_time"], "aksk", False, "mgmt_api"),
     # bailian 在 MGMT_WALLET_FETCHERS（provider 级）：agent 模式也能查钱包。
     "bailian/agent": ("none", ["none"], "key", False, "mgmt_api"),
+    # 团队版（坐席）：同 bailian provider 级钱包查询，credential_envs 未声明
+    # → cred_kind key；官方团队版余量接口未验证，不声明 plan_api。
+    "bailian/token_plan_enterprise": ("none", ["none"], "key", False,
+                                       "mgmt_api"),
     "zhipu/coding": ("none", ["none"], "key", False, "key_api"),
     # GLM Flash 系列长期免费 → forever（PPT「长期免费」表）。
     "zhipu/payg": ("forever", ["forever"], "key", False, "key_api"),
@@ -88,7 +92,7 @@ def _builtin_modes():
 
 
 def test_builtin_modes_inference_locked():
-    """35 个 mode 的推断结果逐项锁定；注册表增删 mode 时必须同步此表。"""
+    """36 个 mode 的推断结果逐项锁定；注册表增删 mode 时必须同步此表。"""
     seen = set()
     for pid, key, mode in _builtin_modes():
         name = f"{pid}/{key}"

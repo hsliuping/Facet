@@ -350,7 +350,7 @@ Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板�
 |---|---|---|
 | **按量付费** | 所有模型均支持按量计费 | - |
 | **Token Plan 个人版** | Lite 39 / Essential 79 / Standard 139 / Pro 312 元/月，月 Credits 20,000 / 45,000 / 80,000 / 200,000；新客首购 Lite、Essential 享 5 折 | - |
-| **Token Plan 团队版** | 150 元/坐席/月 | - |
+| **Token Plan 团队版（坐席）** | 标准 150 / 高级 550 / 尊享 1,298 元/坐席/月，每坐席 25,000 / 100,000 / 250,000 Credits/月（独立计量）；共享用量包 5,000 元/个 = 625,000 Credits（1 个月有效） | - |
 | **Coding Plan（旧版）** | 仅剩 Pro 200 元/月，停售过渡中 | - |
 
 Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5 折限时活动）：
@@ -369,6 +369,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
 
 - `payg`：按量付费
 - `token_plan`：Token Plan 套餐，`tier: "paid"`，月付制，`billing: "token_plan"` 标识，`plan_key: "agent"`（对应 agent 键名）
+- `token_plan_enterprise`：Token Plan 团队版（坐席），按坐席订阅、每坐席月度 Credits 独立计量；席位分配后管理员自动生成成员独立 API Key，**端点与个人版相同**（`https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1`），团队版与个人版可同时持有、独立计费；官方团队版余量查询接口未核实，控制台暂不显示订阅用量
 - `coding`：旧版 Coding Plan（可选 note）
 
 **常见模型**：`qwen-turbo`, `qwen-plus`, `qwen-max`, `embedding` 等。
@@ -1205,3 +1206,4 @@ Facet 会每日后台检查各厂家免费额度状态，并在 `/free-quota` �
 | 2026-11-18 | - | 新手向导免费目录扩充：筛选放宽为「tier 标 free 或登记 free_quota/free_limits/free_models 之一」，赠送额度型厂家（火山/百炼/千帆/智谱/混元/Kimi/小米等）全部进入「有免费额度优先」页；注册表厂家顺序重排为国内常用优先（火山→百炼→智谱→魔搭→硅基→混元→千帆→Kimi→小米→…→国际免费→付费直连）；注册表补智谱/Kimi/小米/OpenCode 的 free_limits note（与正文口径一致）；渠道档位判定不变（赠送额度型仍标 paid，额度烧完按量扣费，不进免费池） |
 | 2026-11-19 | - | 魔搭每日额度口径恢复为 250 魔粒/日（登录 200 + 绑定阿里云 50，注册表保持 250）：「200 魔粒」只是登录领取部分，且绑定阿里云账号本身是调用推理 API 的前置条件（未绑定一律 401），撤销 2026-11-13「250 → 200」与 2026-11-16「无需阿里云实名」两条旧口径；厂家模式官网核实表同步勘误 |
 | 2026-11-30 | - | 电信拆分：4.12 原三平台合写章节拆为 4.12 天翼AI开放平台（teleAI，teleai.com.cn，端点 api-maas.teleai.com.cn/v1，应用管理生成 AppID/AppKey/APIKey）与 4.13 天翼云星辰 TokenHub（ctyun.cn/products/maas，端点 ai.ctaigw.cn/v1，服务组 AppKey，试用模型各 50 万 tokens/14 天）——两站点账号/Key/额度互不相通（官网 2026-11-30 核实）；注册表同步拆分并补 credential_help，厂家总览第 20 行改 teleAI、新增第 21 行 TokenHub；息壤旧口径（DeepSeek 2500 万）随拆分移除 |
+| 2026-11-30 | - | 4.3 百炼 Token Plan 团队版拆分为独立模式 `token_plan_enterprise`（按坐席订阅、计费逻辑与个人版不同，单独列模式）：付费形态表补团队版三档坐席价（标准/高级/尊享 150/550/1,298 元/坐席/月，月 Credits 25,000/100,000/250,000 独立计量 + 共享用量包 5,000 元 = 625,000 Credits），模式说明补团队版行（席位 Key 管理员分配自动生成、端点与个人版相同、与个人版可同时持有独立计费、官方余量接口未核实暂不显示订阅用量） |

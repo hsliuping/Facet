@@ -55,14 +55,54 @@
           "price": 312,
           "currency": "CNY",
           "period": "month"
-        },
+        }
+      ],
+      "free": {
+        "kind": "none"
+      },
+      "evidence": {
+        "urls": [
+          "https://docs.bailian.console.aliyun.com/zh/model-studio/token-plan-personal-overview"
+        ],
+        "verified_at": "2026-11-28",
+        "notes": "个人版 Lite/Essential/Standard/Pro 39/79/139/312 元/月；旧版 Coding Plan 停售过渡（仅剩 Pro 200 元/月）不入 plans；注册表 agent 模式即本渠道（billing 未标，按核实表归 token_plan）。团队版见独立渠道。"
+      }
+    },
+    {
+      "type": "token_plan",
+      "label": "Token Plan 团队版（坐席）",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+      "docs_url": "https://help.aliyun.com/zh/model-studio/token-plan-team-overview",
+      "keys_url": "https://bailian.console.aliyun.com",
+      "plans": [
         {
-          "name": "团队版",
+          "name": "团队版·标准坐席",
           "price": 150,
           "currency": "CNY",
           "period": "month",
           "quota": {
-            "note": "按坐席计价"
+            "note": "每坐席 25,000 Credits/月，独立计量"
+          }
+        },
+        {
+          "name": "团队版·高级坐席",
+          "price": 550,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "每坐席 100,000 Credits/月，独立计量"
+          }
+        },
+        {
+          "name": "团队版·尊享坐席",
+          "price": 1298,
+          "currency": "CNY",
+          "period": "month",
+          "quota": {
+            "note": "每坐席 250,000 Credits/月，独立计量"
           }
         }
       ],
@@ -71,11 +111,11 @@
       },
       "evidence": {
         "urls": [
-          "https://docs.bailian.console.aliyun.com/zh/model-studio/token-plan-personal-overview",
-          "https://help.aliyun.com/zh/model-studio/token-plan-team-overview"
+          "https://help.aliyun.com/zh/model-studio/token-plan-team-overview",
+          "https://help.aliyun.com/zh/model-studio/token-plan-team-quickstart"
         ],
-        "verified_at": "2026-11-28",
-        "notes": "个人版 39/79/139/312 元/月，团队版 150 元/坐席/月；旧版 Coding Plan 停售过渡（仅剩 Pro 200 元/月）不入 plans；注册表 agent 模式即本渠道（billing 未标，按核实表归 token_plan）。"
+        "verified_at": "2026-11-30",
+        "notes": "团队版按坐席订阅：标准/高级/尊享 150/550/1,298 元/坐席/月，各档坐席 Credits 独立计量；共享用量包 5,000 元/个 = 625,000 Credits（1 个月有效）。席位分配后管理员自动生成成员独立 API Key，与个人版/按量 Key 配套隔离；团队版与个人版可同时持有、独立计费。仅华北2（北京）。模型 33 个，注册表 token_plan_enterprise 已按官方清单录入。"
       }
     },
     {
