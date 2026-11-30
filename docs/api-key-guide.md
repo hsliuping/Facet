@@ -368,7 +368,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
 
 **适用场景**：企业级应用、大规模并发、长文本处理等。
 
-**第四步：新建 RAM 子用户拿 AK/SK，并完成双重授权（查免费 token 使用量的前提）**
+**第四步：新建 RAM 子用户拿 AK/SK，并完成三重授权（免费额度 / 业务空间 / 按量余额）**
 
 - 免费 token 使用量**不在 `sk-` 数据面 Key 里**，要经百炼管理面 OpenAPI 查询（Facet 的 `bl usage free` 免费额度对齐任务用的就是它），所以**必须新建一个 RAM 子用户**（[https://ram.console.aliyun.com/users](https://ram.console.aliyun.com/users)）获取 AccessKey ID / AccessKey Secret 两个参数，不要用数据面 Key，也不要直接用主账号 AK/SK。
 - 主账号打开 [RAM 访问控制 → 用户](https://ram.console.aliyun.com/users)，点「创建用户」；
@@ -377,6 +377,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
   ![RAM 创建用户：填写登录名并勾选「使用永久 AccessKey 访问」（打码）](images/api-key-guide/bailian-07.png)
 - **RAM 授权**：在该用户「权限管理」→「新增授权」，勾选系统策略 **AliyunBailianFullAccess**（免费额度查询走百炼 OpenAPI 需要它；仅调模型可改挂 AliyunBailianDataFullAccess），缺这一步查询报 `NoPermission`；
   ![RAM 用户「权限管理」：已授权 AliyunBailianReadOnlyAccess / AliyunBailianFullAccess 系统策略](images/api-key-guide/bailian-08.png)
+- **费用中心授权（查按量余额的前提）**：在同一「新增授权」里再勾选系统策略 **`AliyunBSSReadOnlyAccess`**（费用中心只读，最小权限即可）；缺这一步，控制台账号弹窗的「测试凭据」与渠道卡余额行会报 `NotAuthorized`（`This API is not authorized for caller.`）。只做免费额度对齐、不关心按量余额时可跳过。
 - **百炼控制台授权（把子账号加进业务空间）**：RAM 策略只解决「能访问百炼」，还要在百炼控制台把该 RAM 用户**关联到业务空间**，缺这一步查询报 `Team.NotAuthorised`：
   1. 打开百炼控制台 [业务空间管理](https://bailian.console.aliyun.com/cn-beijing/settings/workspace)（左侧「管理 → 业务空间管理」），确认要使用的业务空间——**默认业务空间**即可，其「业务空间 ID」就是控制台 API Host 的前缀（示例 `llm-g8xkhenk48bvujpa`）；
      ![百炼「业务空间管理」页：业务空间列表（默认业务空间、业务空间 ID / API Host），左侧「账号管理」菜单（打码）](images/api-key-guide/bailian-09.png)
@@ -385,7 +386,7 @@ Token Plan 个人版四档价格、月 Credits 与可并发 Agent 数（首购 5
   3. 添加成功后「账号管理」列表会出现这条记录（类型列显示 **RAM 用户**，含登录名称与 RAM ID），行内「权限管理」可继续细分它在空间内的模型 / 功能权限；
      ![业务空间「账号管理」列表：新增的 RAM 用户记录（类型 RAM 用户）与「权限管理」入口（打码）](images/api-key-guide/bailian-11.png)
 - 默认业务空间全部模型可调；自建业务空间还需由超级管理员在空间内为模型开通「模型调用」，否则报 `Workspace.NotAuthorised`。
-- 最后把 AK/SK 填到 Facet 百炼渠道「管理凭据 / credential_envs（`ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET`）」——它们只用于查免费额度使用量，**不是**推理调用的 `sk-` Key。
+- 最后把 AK/SK 填到 Facet 百炼渠道「管理凭据 / credential_envs（`ALIBABA_CLOUD_ACCESS_KEY_ID`、`ALIBABA_CLOUD_ACCESS_KEY_SECRET`）」——它们只用于查免费额度使用量与按量余额，**不是**推理调用的 `sk-` Key。填完可在厂家页账号弹窗点「测试凭据」当场验证（调钱包余额接口，不保存、不计用量）。
 
 #### 套餐使用说明
 
