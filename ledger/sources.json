@@ -296,11 +296,6 @@
       "parser": "dom"
     },
     {
-      "vendor": "llm7",
-      "url": "https://docs.llm7.io/limits",
-      "parser": "dom"
-    },
-    {
       "vendor": "opencode",
       "url": "https://opencode.ai/docs/zen",
       "parser": "dom"
