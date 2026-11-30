@@ -5713,6 +5713,10 @@ function draftChannelFromEditor() {
     enabled: f.elements.namedItem('enabled').checked,
     provider,
     mode: val('mode'),
+    // tier/account 参与拉取路径选择（免费额度清单、账号凭据），必须随草稿带上
+    ...(val('tier') ? { tier: val('tier') } : {}),
+    ...(val('account') ? { account: val('account') } : {}),
+    ...(val('business_line') ? { business_line: val('business_line') } : {}),
     ...(Object.keys(creds).length ? { credentials: { [provider]: creds } } : {}),
     ...(val('upstream_path') ? { upstream_path: val('upstream_path') } : {}),
     ...(val('proxy') ? { proxy: val('proxy') } : {}),
