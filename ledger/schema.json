@@ -147,7 +147,7 @@
         "endpoints": {
           "type": "object",
           "minProperties": 1,
-          "description": "协议名 → base_url。至少一个；协议名取 openai / anthropic 等",
+          "description": "协议名 → 按量（payg）端点 base_url，至少一个；协议名取 openai / anthropic 等。注意：必须填按量端点，不得填 Token/Coding/Agent Plan 套餐专属端点——该字段被 gen_seed.py 与 center.py 消费为 payg 模式渠道模板并装配免费额度，而免费额度只在按量端点抵扣；套餐专属端点写在对应套餐渠道的 base_url",
           "additionalProperties": { "type": "string", "format": "uri" }
         },
         "auth": {
