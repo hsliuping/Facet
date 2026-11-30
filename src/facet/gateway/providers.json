@@ -58,6 +58,82 @@
           ],
           "models": []
         },
+        "coding_enterprise": {
+          "label": "Coding 企业版（席位）",
+          "protocol": "openai",
+          "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+          "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/coding-plan-enterprise-plan-overview",
+          "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+          "tier": "paid",
+          "free_kind": "none",
+          "credential_envs": [
+            {
+              "env": "VOLC_ACCESSKEY",
+              "label": "IAM Access Key（AK）"
+            },
+            {
+              "env": "VOLC_SECRETKEY",
+              "label": "IAM Secret Key（SK）"
+            }
+          ],
+          "models": [
+            "ark-code-latest",
+            "doubao-seed-evolving",
+            "doubao-seed-2.1-pro",
+            "doubao-seed-2.1-lite",
+            "doubao-seed-2.0-mini",
+            "glm-5.3-flash",
+            "glm-5.3",
+            "deepseek-v4.1-flash",
+            "deepseek-v4.1-flash-economy",
+            "deepseek-v4-flash",
+            "deepseek-v4-pro",
+            "kimi-k2.8-preview",
+            "kimi-k3.1-pro",
+            "doubao-embedding-vision"
+          ]
+        },
+        "agent_enterprise": {
+          "label": "Agent 企业版（席位）",
+          "protocol": "openai",
+          "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+          "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/agent-plan-enterprise-plan-overview",
+          "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/subscription/agent-plan-enterprise/mine",
+          "tier": "paid",
+          "free_kind": "none",
+          "credential_envs": [
+            {
+              "env": "VOLC_ACCESSKEY",
+              "label": "IAM Access Key（AK）"
+            },
+            {
+              "env": "VOLC_SECRETKEY",
+              "label": "IAM Secret Key（SK）"
+            }
+          ],
+          "models": [
+            "doubao-seed-2.0-mini",
+            "doubao-seed-2.1-lite",
+            "deepseek-v4-flash",
+            "glm-5.3-flash",
+            "doubao-seed-2.1-pro",
+            "doubao-seed-evolving",
+            "minimax-m3",
+            "glm-5.3",
+            "kimi-k2.7-code",
+            "kimi-k2.8-preview",
+            "deepseek-v4-pro",
+            "deepseek-v4.1-flash",
+            "doubao-embedding-vision",
+            "doubao-seedream-5-0-pro",
+            "doubao-seedance-2.0",
+            "doubao-seedance-2.0-fast",
+            "doubao-seedance-2.0-mini",
+            "doubao-seedance-2.5",
+            "doubao-seed-tts-2.0",
+            "doubao-seed-asr-2.0"
+          ]
+        },
         "payg": {
           "label": "按量付费",
           "protocol": "openai",

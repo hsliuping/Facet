@@ -2307,7 +2307,7 @@ async function deleteSub(id) {
 
 // ---------------------------------------------------------- vendor registry
 const VENDOR_FETCH_LABEL = { docs: '文档提取', api: '接口拉取', manual: '手动' };
-const VENDOR_MODE_KEYS = ['coding', 'agent', 'payg'];
+const VENDOR_MODE_KEYS = ['coding', 'coding_enterprise', 'agent', 'agent_enterprise', 'payg'];
 const VENDOR_TIER_LABEL = { free: '免费', paid: '收费' };
 
 function vendorFetchMethod(mode) {

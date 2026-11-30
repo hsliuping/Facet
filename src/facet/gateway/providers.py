@@ -1,8 +1,9 @@
 """Built-in registry of mainstream LLM vendors and their billing modes.
 
 The package ships ``providers.json`` with well-known vendors (volcengine,
-zhipu, deepseek, ...). Each vendor lists only the modes it actually offers
-(coding / agent / payg) with label, protocol, base_url, docs_url and tier.
+zhipu, deepseek, ...). Each vendor lists only the modes it actually offers (coding / agent /
+payg, plus *_enterprise seat-based variants of the subscription modes)
+with label, protocol, base_url, docs_url and tier.
 A user overlay file ``<config_dir>/providers.json`` may override whole
 vendor entries by id; the daily maintenance task updates the ``models``
 field of modes that expose a ``docs_url`` / ``models_url`` and persists
@@ -27,7 +28,8 @@ BUILTIN_PATH = Path(__file__).parent / "providers.json"
 OVERLAY_NAME = "providers.json"
 
 # Every vendor entry must only use these mode keys.
-MODE_KEYS = ("coding", "agent", "payg")
+MODE_KEYS = ("coding", "coding_enterprise", "agent", "agent_enterprise",
+             "payg")
 
 
 def _read_entries(path: Path) -> list:

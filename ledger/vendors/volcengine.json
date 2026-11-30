@@ -67,7 +67,7 @@
     },
     {
       "type": "coding_plan",
-      "label": "Coding 套餐",
+      "label": "Coding 套餐（个人版）",
       "tier": "paid",
       "status": "active",
       "protocol": "openai",
@@ -76,9 +76,7 @@
       "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
       "plans": [
         { "name": "个人版 Lite", "price": 40, "currency": "CNY", "period": "month" },
-        { "name": "个人版 Pro", "price": 200, "currency": "CNY", "period": "month" },
-        { "name": "企业版 Team Lite", "price": 120, "currency": "CNY", "period": "month" },
-        { "name": "企业版 Team Pro", "price": 600, "currency": "CNY", "period": "month" }
+        { "name": "个人版 Pro", "price": 200, "currency": "CNY", "period": "month" }
       ],
       "free": { "kind": "none" },
       "evidence": {
@@ -87,12 +85,36 @@
           "https://ark.volcengine.com/region:cn-beijing/docs/82379/2276791"
         ],
         "verified_at": "2026-11-28",
-        "notes": "个人版 40/200 元/月，企业版 Team Lite/Pro 120/600 元/月（核实表标注的注册表遗漏项）。新用户首购特惠 2026-03-17 起暂停，促销价不入基准。"
+        "notes": "个人版 Lite/Pro 40/200 元/月。新用户首购特惠 2026-03-17 起暂停，促销价不入基准。企业版见 coding_plan 企业版渠道。"
+      }
+    },
+    {
+      "type": "coding_plan",
+      "label": "Coding 套餐（企业版·席位）",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/coding/v3",
+      "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/coding-plan-enterprise-plan-overview",
+      "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/apiKey",
+      "plans": [
+        { "name": "企业版 Team Lite", "price": 120, "currency": "CNY", "period": "month",
+          "quota": { "note": "每席位月额度 = 1 个企业版 Lite 个人版套餐用量；会话/周/月窗口按个人版规则刷新" } },
+        { "name": "企业版 Team Pro", "price": 600, "currency": "CNY", "period": "month",
+          "quota": { "note": "每席位月额度 = 1 个企业版 Pro 个人版套餐用量" } }
+      ],
+      "free": { "kind": "none" },
+      "evidence": {
+        "urls": [
+          "https://console.volcengine.com/ark/region:cn-beijing/docs/coding-plan-enterprise-plan-overview"
+        ],
+        "verified_at": "2026-11-30",
+        "notes": "企业版按席位订阅，2 席起售；Team Lite/Pro 120/600 元/月；席位专属 API Key 与平台 Key 不同。模型 14 个（ark-code-latest 别名 + 13 个实名模型），注册表 coding_enterprise 已按官方清单录入。"
       }
     },
     {
       "type": "agent_plan",
-      "label": "Agent 套餐",
+      "label": "Agent 套餐（个人版）",
       "tier": "paid",
       "status": "active",
       "protocol": "openai",
@@ -112,6 +134,34 @@
         ],
         "verified_at": "2026-11-28",
         "notes": "个人版 Small/Medium/Large/Max 40/200/500/1000 元/月。"
+      }
+    },
+    {
+      "type": "agent_plan",
+      "label": "Agent 套餐（企业版·席位）",
+      "tier": "paid",
+      "status": "active",
+      "protocol": "openai",
+      "base_url": "https://ark.cn-beijing.volces.com/api/plan/v3",
+      "docs_url": "https://console.volcengine.com/ark/region:cn-beijing/docs/agent-plan-enterprise-plan-overview",
+      "keys_url": "https://console.volcengine.com/ark/region:cn-beijing/subscription/agent-plan-enterprise/mine",
+      "plans": [
+        { "name": "企业版 Team Small", "price": 120, "currency": "CNY", "period": "month",
+          "quota": { "note": "月额度 40,000 AFP（积分制）；Small/Medium 不含视频生成" } },
+        { "name": "企业版 Team Medium", "price": 600, "currency": "CNY", "period": "month",
+          "quota": { "note": "月额度 200,000 AFP（积分制）；不含视频生成" } },
+        { "name": "企业版 Team Large", "price": 1500, "currency": "CNY", "period": "month",
+          "quota": { "note": "月额度 500,000 AFP（积分制）；支持视频生成" } },
+        { "name": "企业版 Team Max", "price": 3000, "currency": "CNY", "period": "month",
+          "quota": { "note": "月额度 1,000,000 AFP（积分制）；支持视频生成" } }
+      ],
+      "free": { "kind": "none" },
+      "evidence": {
+        "urls": [
+          "https://console.volcengine.com/ark/region:cn-beijing/docs/agent-plan-enterprise-plan-overview"
+        ],
+        "verified_at": "2026-11-30",
+        "notes": "企业版按席位订阅，2 席起售；Team Small/Medium/Large/Max 120/600/1500/3000 元/月；AFP 积分制计费（月/周/5小时/日多窗口）。模型 20 个（含 minimax-m3、kimi-k2.7-code，seedance 仅 Large/Max），注册表 agent_enterprise 已按官方清单录入。"
       }
     }
   ],

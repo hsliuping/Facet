@@ -197,7 +197,9 @@
 |---|---|---|
 | 按量付费 `payg` | `ark-` 开头的 API Key（数据面推理 Key） | [方舟 API Key 管理](https://console.volcengine.com/ark/region:cn-beijing/apiKey) |
 | Coding Plan `coding` | Coding 套餐专用 Key | 同上页面，开通 Coding 套餐后才显示 |
+| Coding Plan 企业版 `coding_enterprise` | **席位专属 API Key**（与平台 `ark-` Key 不同，勿混用） | 席位分配给用户后自动生成，入口见[企业版套餐概览](https://console.volcengine.com/ark/region:cn-beijing/docs/coding-plan-enterprise-plan-overview) |
 | Agent Plan `agent` | Agent 套餐专用 Key | [Agent Plan 订阅页](https://console.volcengine.com/ark/region:cn-beijing/subscription/agent-plan?projectName=default) 开通后获取 |
+| Agent Plan 企业版 `agent_enterprise` | **席位专属 API Key**（与平台 Key 不同） | [Agent Plan 企业版订阅页](https://console.volcengine.com/ark/region:cn-beijing/subscription/agent-plan-enterprise/mine) |
 
 注意区分：第二步建的是 **IAM AK/SK**（管理面，查额度用），这里三种是 **`ark-` 推理 Key**（数据面，调模型用），两套东西别填混；同厂家三种模式也各填各的 Key。
 
@@ -209,7 +211,9 @@
 |---|---|---|
 | 按量付费 `payg` | `openai` | `https://ark.cn-beijing.volces.com/api/v3` |
 | Coding Plan `coding` | `openai` | `https://ark.cn-beijing.volces.com/api/coding/v3` |
+| Coding Plan 企业版 `coding_enterprise` | `openai` | `https://ark.cn-beijing.volces.com/api/coding/v3`（与个人版相同） |
 | Agent Plan `agent` | `openai` | `https://ark.cn-beijing.volces.com/api/plan/v3` |
+| Agent Plan 企业版 `agent_enterprise` | `openai` | `https://ark.cn-beijing.volces.com/api/plan/v3`（与个人版相同） |
 
 在 Facet 里选对模式后 URL 会自动带出；手工填写时务必按上表选，否则会出现 404 或「模型不存在 / 无权限」。路径只需填 `/chat/completions`（或留空自动补），**不要**在已含 `/v3` 的 `base_url` 后再拼 `/v1/chat/completions`，否则会变成 `/v3/v1/...` 而 404。
 
@@ -223,14 +227,17 @@
 |---|---|---|
 | **按量付费** | 计费：doubao-seed-1.6 输入 0.8~2.4 元/百万 tokens；免费额度用完即停 | - |
 | **Coding Plan 个人版** | Lite 40 元/月、Pro 200 元/月（新用户首购特惠已于 2026-03-17 暂停） | - |
-| **Coding Plan 企业版** | Team Lite 120 / Team Pro 600 元/月 | - |
+| **Coding Plan 企业版** | Team Lite 120 / Team Pro 600 元/月，2 席起售 | - |
 | **Agent Plan 个人版** | Small 40 / Medium 200 / Large 500 / Max 1000 元 | - |
+| **Agent Plan 企业版** | Team Small 120 / Medium 600 / Large 1500 / Max 3000 元/月，2 席起售；AFP 积分制，月额度 4 万 / 20 万 / 50 万 / 100 万 | - |
 
 **模式说明**：
 
 - `payg`：按量付费，免费额度 `free_quota: {tokens: 500000, period: "total"}`（约 50 万 tokens，一次性，**务必配合用完即停**）
 - `coding`：Coding Plan 套餐，`tier: "paid"`，月付制，`base_url` 为 `/api/coding/v3`
+- `coding_enterprise`：Coding Plan 企业版（席位），`tier: "paid"`，按席位订阅（2 席起售），端点与个人版相同；企业版余量查询接口未核实，暂不接入用量展示
 - `agent`：Agent Plan 套餐，`tier: "paid"`，月付制，含 `billing: "agent_plan"` 标识，`base_url` 为 `/api/plan/v3`
+- `agent_enterprise`：Agent Plan 企业版（席位），`tier: "paid"`，AFP 积分制（月/周/5小时/日多窗口），端点与个人版相同；企业版余量查询接口未核实，暂不接入用量展示
 
 **常见模型**：`doubao-seed-1.6`, `doubao-seed-32b`, `ernie-turbo`, `ernie-speed` 等。
 
@@ -238,13 +245,13 @@
 
 #### 套餐使用说明（Coding Plan / Agent Plan）
 
-Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板「订阅用量」卡里可直接看余量。
+Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板「订阅用量」卡里可直接看余量。**查询目前覆盖个人版套餐；企业版（席位）套餐的官方用量接口尚未核实，企业版渠道暂不显示订阅用量。**
 
 **Coding Plan**（编程包月）：
 
 | 项目 | 说明 |
 |---|---|
-| 档位 | Lite / Pro（个人版），Team Lite / Team Pro（企业版） |
+| 档位 | Lite / Pro（个人版）；企业版 Team Lite / Team Pro 用量暂不接入 |
 | 用量窗口 | **会话窗口**（session）、**周窗口**（weekly）、**月窗口**（monthly） |
 | 余量口径 | 百分比（已用百分比，上限 100%）；不显示绝对 token 数 |
 | 重置时间 | 厂家返回 `ResetTimestamp`（epoch 秒，`-1` 表示无重置计划） |
@@ -255,7 +262,7 @@ Facet 已接入火山套餐用量查询，在「套餐订阅」页和仪表板�
 
 | 项目 | 说明 |
 |---|---|
-| 档位 | Small / Medium / Large / Max |
+| 档位 | Small / Medium / Large / Max（个人版）；企业版 Team 档用量暂不接入 |
 | 用量窗口 | **5 小时窗口**（five_hour）、**日窗口**（daily）、**周窗口**（weekly）、**月窗口**（monthly） |
 | 余量口径 | **绝对值**（Quota / Used，可显示已用 X / Y tokens），比 Coding Plan 的百分比更直观 |
 | 重置时间 | 滚动窗口，厂家返回 `ResetTime`（毫秒时间戳自动转秒） |
