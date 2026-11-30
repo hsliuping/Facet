@@ -32,9 +32,7 @@
           "turbo"
         ],
         "limits": {
-          "rpm": 60,
-          "tpd": 100000,
-          "note": "免费注册即领 key：60 次/分 · 250 次/时 · 10 万 tokens/24h（每日循环）；超出按余额扣费"
+          "note": "官方限额页已下线（2026-11-30 复查 docs/limits 404）；turbo 档实测匿名 keyless 可用（HTTP 200），具体限额官方未公布，以实测为准"
         }
       },
       "models": [
@@ -42,9 +40,11 @@
       ],
       "evidence": {
         "urls": [
-          "https://docs.llm7.io/limits"
+          "https://docs.llm7.io/quickstart",
+          "https://api.llm7.io/v1/models"
         ],
-        "verified_at": "2026-11-28"
+        "verified_at": "2026-11-30",
+        "notes": "2026-11-30 复查：docs/limits 404 下线；匿名调用 turbo（解析为 codestral-latest）实测 200"
       }
     },
     {
@@ -66,16 +66,18 @@
       },
       "evidence": {
         "urls": [
-          "https://docs.llm7.io/limits"
+          "https://llm7.io/",
+          "https://docs.llm7.io"
         ],
-        "verified_at": "2026-11-28",
-        "notes": "订阅后 25 次/秒、1500/分、15000/时，pro+turbo 模型。"
+        "verified_at": "2026-11-30",
+        "notes": "订阅后 25 次/秒、1500/分、15000/时，pro+turbo 模型（限额数字源自已下线的 limits 页，待复核）"
       }
     }
   ],
-  "notes": "免费注册即领：60 次/分、250 次/时、10 万 tokens/24h（每日循环）",
-  "verified_at": "2026-11-27T12:00:00+08:00",
+  "notes": "turbo 档匿名可用（2026-11-30 实测 keyless 200，解析为 codestral-latest）；官方限额页已下线，额度以实测为准；Pro 订阅 12 USD/月（限额数字待复核）",
+  "verified_at": "2026-11-30T15:45:00+08:00",
   "sources": [
-    "https://docs.llm7.io"
+    "https://docs.llm7.io",
+    "https://api.llm7.io/v1/models"
   ]
 }

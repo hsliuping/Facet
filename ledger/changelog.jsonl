@@ -21,3 +21,4 @@
 {"ts": "2026-11-27T12:00:00+08:00", "vendor": "xai", "kind": "vendor_added", "field": "$", "ref": null}
 {"ts": "2026-11-27T12:00:00+08:00", "vendor": "zai", "kind": "vendor_added", "field": "$", "ref": null}
 {"ts": "2026-11-27T14:00:00+08:00", "vendor": "teleai", "kind": "activity_added", "field": "act-20261127-teleai-0yuan", "ref": "act-20261127-teleai-0yuan"}
+{"ts": "2026-11-30T15:45:00+08:00", "vendor": "llm7", "kind": "free_policy_changed", "field": "channels[0].free.limits", "from": {"rpm": 60, "tpd": 100000, "note": "免费注册即领 key，每日循环"}, "to": {"note": "官方限额页 docs/limits 已 404 下线；turbo 档匿名 keyless 实测可用（HTTP 200），具体限额官方未公布"}, "ref": null}
