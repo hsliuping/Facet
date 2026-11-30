@@ -42,12 +42,13 @@ def bl_rows() -> list[dict]:
         # Non-chat types never serve /chat/completions → dropped.
         {"model": "qwen3.8-vl-x", "type": "Vision", "remaining": 500,
          "total": 500, "expires": FUTURE},
+        # A real embedding model serves /embeddings → kept (3a49255).
         {"model": "text-embedding-x", "type": "Embedding", "remaining": 500,
          "total": 500, "expires": FUTURE},
     ]
 
 
-FREE_MODELS = ["qwen3.8-flash", "qwen3.8-27b"]
+FREE_MODELS = ["qwen3.8-flash", "qwen3.8-27b", "text-embedding-x"]
 # The sweep holds the provider's margin back (10k by default), so the 27b row
 # above (5 tokens left) sits inside it and never enters the mapping.
 SWEEP_MODELS = ["qwen3.8-flash"]

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from facet.gateway import ark_quota, bailian_quota
 from facet.gateway import providers as pmod
 
 
@@ -51,8 +52,8 @@ class BuiltinRegistryTests(unittest.TestCase):
         channel editor to render the inputs and for the sweep to inject.
         """
         expected = {
-            "volcengine": ("VOLC_ACCESSKEY", "VOLC_SECRETKEY"),
-            "bailian": ("BAILIAN_ACCESS_KEY_ID", "BAILIAN_ACCESS_KEY_SECRET"),
+            "volcengine": (ark_quota.AK_ENV, ark_quota.SK_ENV),
+            "bailian": (bailian_quota.AK_ENV, bailian_quota.SK_ENV),
         }
         for pid, envs in expected.items():
             mode = provider_by_id(self.providers, pid)["modes"]["payg"]

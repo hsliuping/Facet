@@ -287,8 +287,8 @@ class QuotaWiringTests(unittest.TestCase):
         cfg = self.app.config
         object.__setattr__(cfg, "credentials", {
             "hunyuan": {"TENCENT_SECRET_ID": "id", "TENCENT_SECRET_KEY": "key"},
-            "bailian": {"BAILIAN_ACCESS_KEY_ID": "ak",
-                        "BAILIAN_ACCESS_KEY_SECRET": "sk"},
+            "bailian": {bailian_quota.AK_ENV: "ak",
+                        bailian_quota.SK_ENV: "sk"},
             "zhipu": {"api_key": "zp-key"},
         })
 

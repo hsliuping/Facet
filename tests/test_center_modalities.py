@@ -36,6 +36,12 @@ def bundle(base: str, inputs: list[str]) -> dict:
 
 
 class VisionLookupTests(unittest.TestCase):
+    def setUp(self):
+        # 别的模块可能已用真实注册表预热了捆绑快照缓存；每个用例都从空缓存起步，
+        # 否则下面替换 _load 后读到的仍是旧缓存。
+        bench.set_center_registry(None)
+        bench._registry_vision_map.cache_clear()
+
     def tearDown(self):
         bench.set_center_registry(None)
         bench._registry_vision_map.cache_clear()
@@ -55,23 +61,25 @@ class VisionLookupTests(unittest.TestCase):
         self.assertEqual(bench.vision_lookup("no-modality"), (None, ""))
 
     def test_center_overrides_bundled(self):
-        bench._load = lambda name, fallback: (
-            bundle("flash-pro", ["text"]) if name == "model-registry.json"
-            else fallback)
-        self.assertEqual(bench.vision_lookup("flash-pro"),
-                         ("text_only", "bundled"))
-        bench.set_center_registry({"vendors": [
-            {"id": "acme", "models": [
-                {"id": "flash-pro", "modalities": {"input": ["text", "image"]}}]}]})
-        self.assertEqual(bench.vision_lookup("some/flash-pro:free"),
-                         ("capable", "center:acme"))
+        # 必须用 patch.object：裸赋值 bench._load = … 测完不还原，会把后续模块
+        # （benchmarks 等）的数据加载全部替换成空 fallback。
+        with mock.patch.object(bench, "_load", lambda name, fallback: (
+                bundle("flash-pro", ["text"]) if name == "model-registry.json"
+                else fallback)):
+            self.assertEqual(bench.vision_lookup("flash-pro"),
+                             ("text_only", "bundled"))
+            bench.set_center_registry({"vendors": [
+                {"id": "acme", "models": [
+                    {"id": "flash-pro", "modalities": {"input": ["text", "image"]}}]}]})
+            self.assertEqual(bench.vision_lookup("some/flash-pro:free"),
+                             ("capable", "center:acme"))
 
     def test_without_center_falls_back_to_bundled(self):
-        bench._load = lambda name, fallback: (
-            bundle("gpt-x", ["text", "image"]) if name == "model-registry.json"
-            else fallback)
-        self.assertEqual(bench.vision_lookup("gpt-x"), ("capable", "bundled"))
-        self.assertEqual(bench.vision_lookup("unknown"), (None, ""))
+        with mock.patch.object(bench, "_load", lambda name, fallback: (
+                bundle("gpt-x", ["text", "image"]) if name == "model-registry.json"
+                else fallback)):
+            self.assertEqual(bench.vision_lookup("gpt-x"), ("capable", "bundled"))
+            self.assertEqual(bench.vision_lookup("unknown"), (None, ""))
 
 
 class RegistryDeliveryTests(unittest.TestCase):
