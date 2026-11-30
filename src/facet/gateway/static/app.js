@@ -6501,8 +6501,8 @@ async function showGuideOverlay(pid) {
       <div class="modal-head">
         <h2 id="guide-title"></h2>
         <div class="guide-head-actions">
-          <button type="button" class="btn small ghost" id="guide-toggle">完整手册</button>
-          <a class="btn small ghost" id="guide-official" target="_blank" rel="noreferrer" hidden>厂家官方文档 ↗</a>
+          <button type="button" class="btn small ghost" id="guide-toggle">全文</button>
+          <a class="btn small ghost" id="guide-official" target="_blank" rel="noreferrer" hidden>官方文档 ↗</a>
           <button type="button" class="btn small ghost" id="guide-close">关闭</button>
         </div>
       </div>
@@ -6514,7 +6514,7 @@ async function showGuideOverlay(pid) {
     $('guide-toggle').onclick = () => {
       if (!guidePayload?.available) return;
       guideFullMode = !guideFullMode;
-      $('guide-toggle').textContent = guideFullMode ? '返回本节' : '完整手册';
+      $('guide-toggle').textContent = guideFullMode ? '返回' : '全文';
       renderGuideBody();
     };
     $('guide-body').addEventListener('click', (e) => {
@@ -6527,7 +6527,7 @@ async function showGuideOverlay(pid) {
     });
     document.addEventListener('keydown', guideEscape, true);
   }
-  $('guide-title').textContent = `${vendor ? (vendor.name || pid) : pid} · 使用文档`;
+  $('guide-title').textContent = vendor ? (vendor.name || pid) : pid;
   const docs = providerLinks(pid, '');
   if (docs?.docs_url) {
     $('guide-official').href = docs.docs_url;
@@ -6535,7 +6535,7 @@ async function showGuideOverlay(pid) {
   } else {
     $('guide-official').hidden = true;
   }
-  $('guide-toggle').textContent = '完整手册';
+  $('guide-toggle').textContent = '全文';
   wrap.hidden = false;
   document.body.classList.add('guide-open');
   $('guide-body').innerHTML = '<p class="hint">正在加载使用手册…</p>';

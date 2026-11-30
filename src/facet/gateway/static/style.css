@@ -294,7 +294,10 @@ tr:last-child td { border-bottom: none; }
   }
   body.guide-open .guide-modal { pointer-events: auto; width: var(--guide-w); }
 }
-.guide-head-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.guide-head-actions { display: flex; gap: 6px; align-items: center; flex-wrap: nowrap; }
+/* 头部一行放下：标题压缩字号并省略号截断，关闭按钮用实底红提高可见性。 */
+.guide-modal .modal-head h2 { flex: 1; min-width: 0; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.guide-modal #guide-close { background: var(--bad); border-color: transparent; color: #fff; font-weight: 600; }
 .guide-body { max-height: calc(88vh - 110px); overflow: auto; padding-right: 4px; }
 .guide-body h1, .guide-body h2 { font-size: 16px; margin: 18px 0 8px; }
 .guide-body h3 { font-size: 15px; margin: 16px 0 6px; }
