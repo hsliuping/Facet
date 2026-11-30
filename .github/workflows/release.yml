@@ -40,12 +40,10 @@ jobs:
           python -m pip install jsonschema cryptography
       - name: validate ledger
         run: python tools/ledger/validate.py
-      - name: render artifacts
-        run: python tools/ledger/render.py --out render
-      - name: sign artifacts
+      - name: render and sign artifacts
         env:
           LEDGER_SIGNING_KEY: ${{ secrets.LEDGER_SIGNING_KEY }}
-        run: python tools/ledger/sign.py --data-dir render
+        run: python tools/ledger/publish.py --out render
       - name: build wheel
         run: |
           python -m pip install build
