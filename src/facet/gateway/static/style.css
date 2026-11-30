@@ -336,6 +336,10 @@ tr:last-child td { border-bottom: none; }
 #catalog-items { max-height: 280px; overflow: auto; display: grid; gap: 4px 12px; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); margin: 8px 0 0; padding-right: 4px; }
 .test-row { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-top: 15px; }
 .test-row input { flex: 1; min-width: 180px; }
+/* Secret inputs: masked by default; only the adjacent button reveals. */
+.secret-wrap { display: flex; align-items: center; gap: 6px; }
+.secret-wrap input { flex: 1; min-width: 0; }
+.secret-toggle { flex: none; }
 /* Custom test-model dropdown: replaces the native <datalist>, which filters
    its suggestions by the typed value (empty list = dead-looking arrow). */
 .tm-wrap { position: relative; flex: 1; min-width: 180px; display: flex; align-items: stretch; }

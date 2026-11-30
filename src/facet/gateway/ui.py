@@ -552,6 +552,24 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
         _json(h, 200, payload)
         return True
 
+    if path == "/api/accounts/test" and method == "POST":
+        try:
+            incoming = json.loads(raw) if raw else {}
+        except ValueError:
+            _json(h, 400, {"error": {"message": "invalid JSON body"}})
+            return True
+        if not isinstance(incoming, dict):
+            _json(h, 400, {"error": {"message": "body must be an object"}})
+            return True
+        try:
+            payload = app.test_account_credentials(
+                incoming.get("provider"), incoming.get("credentials"))
+        except ValueError as exc:
+            _json(h, 400, {"error": {"message": str(exc)}})
+            return True
+        _json(h, 200, payload)
+        return True
+
     if path == "/api/probe/models" and method == "POST":
         try:
             incoming = json.loads(raw) if raw else {}

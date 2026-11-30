@@ -2097,6 +2097,50 @@ class App:
                 usage[channel.name] = snapshot
         return {"usage": usage}
 
+    def test_account_credentials(self, provider_id, credentials) -> dict:
+        """Verify a management-plane AK/SK pair without touching any state.
+
+        An AK/SK pair is not a data-plane key, so the vendor's wallet
+        endpoint is the only thing it can be checked against. The console's
+        account editor calls this before saving; nothing is persisted and no
+        quota/usage counter moves. ``supported`` is False for vendors with no
+        wallet fetcher so the console can say so instead of guessing.
+        """
+        provider = str(provider_id or "").strip()
+        mgmt = mode_meta.MGMT_WALLET_FETCHERS.get(provider)
+        if mgmt is None:
+            return {"ok": False, "supported": False,
+                    "message": "该厂家暂无管理面凭据校验接口"}
+        if not isinstance(credentials, dict):
+            raise ValueError("credentials 必须是对象")
+        fetch, ak_env, sk_env = mgmt
+        pair: list[str] = []
+        for env_name in (ak_env, sk_env):
+            raw = str(credentials.get(env_name) or "").strip()
+            if raw == "***":
+                return {"ok": False, "supported": True,
+                        "message": "已保存的凭据是脱敏值，请重新输入后再测试"}
+            value = str(resolve_secret(raw) or "") if raw else ""
+            if not value:
+                missing = f"环境变量 {raw[4:]} 未设置" if raw.startswith("env:") \
+                    else f"请填写完整的 {ak_env} 与 {sk_env}"
+                return {"ok": False, "supported": True, "message": missing}
+            pair.append(value)
+        try:
+            snapshot = fetch(pair[0], pair[1])
+        except Exception as exc:
+            # Vendor errors echo request parameters: scrub the pair itself.
+            message = f"{type(exc).__name__}: {exc}" if not isinstance(exc, RuntimeError) \
+                else str(exc)
+            for secret in pair:
+                if len(secret) >= 4:
+                    message = message.replace(secret, "***")
+            return {"ok": False, "supported": True,
+                    "message": message[:300]}
+        summary = str((snapshot or {}).get("summary") or "凭据有效")
+        return {"ok": True, "supported": True, "message": summary,
+                "snapshot": snapshot}
+
     def _ledger_money_snapshot(self, channel, snapshot: dict) -> None:
         """Persist an account-level money balance as a vendor_quota row.
 

@@ -567,6 +567,20 @@ function maskKey(key) {
     : s.slice(0, 8) + '…' + s.slice(-4);
 }
 
+// Fixed-length mask for displayed keys: hides the length along with the
+// value. Revealing is always an explicit click, never a default.
+function maskedText() { return '••••••••••••'; }
+
+// Secret input: masked (type=password) by default; the adjacent button is
+// the only way to reveal it. `attrs` carries the id/name/data-* the form
+// reads, so callers keep their existing selectors.
+function secretInputHTML(attrs, value, placeholder) {
+  return `<div class="secret-wrap">
+    <input ${attrs} type="password" value="${esc(value || '')}" placeholder="${esc(placeholder || '')}" autocomplete="off" spellcheck="false">
+    <button type="button" class="btn small ghost secret-toggle" aria-label="显示或隐藏密钥">显示</button>
+  </div>`;
+}
+
 function serializeModels(models) {
   return Object.entries(models || {}).map(([k, v]) => k + '=' + v).join('\n');
 }
@@ -1520,6 +1534,18 @@ document.addEventListener('click', (e) => {
   if (drop && !drop.hidden && !e.target.closest('.tm-wrap')) drop.hidden = true;
 });
 
+// Secret inputs anywhere (account editor, channel editor, wizard): toggle
+// masked/revealed. Switching the type fires no input event, so a dirty
+// guard never mistakes a reveal for an edit.
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('.secret-toggle');
+  if (!btn) return;
+  const input = btn.parentElement.querySelector('input');
+  const show = input.type === 'password';
+  input.type = show ? 'text' : 'password';
+  btn.textContent = show ? '隐藏' : '显示';
+});
+
 // Dashboard: the landing page. Pure frontend aggregation over existing
 // endpoints — /api/state carries channels, the subscription summary and the
 // maintenance digest; /api/usage/7, /api/maintenance and /api/backups top up
@@ -2403,9 +2429,8 @@ function openAccountEditor(providerId, accountId) {
     const prev = (existing && existing.credentials && existing.credentials[e.env]) || '';
     const masked = prev === '***';
     return `<div class="field"><label for="f-acc-${esc(e.env)}">${esc(e.label || e.env)}</label>
-      <input id="f-acc-${esc(e.env)}" data-acc-env="${esc(e.env)}" type="text"
-        value="${masked ? '' : esc(prev)}" placeholder="${masked ? '已配置，留空保持不变' : esc(e.env)}"
-        autocomplete="off" spellcheck="false"></div>`;
+      ${secretInputHTML(`id="f-acc-${esc(e.env)}" data-acc-env="${esc(e.env)}"`,
+        masked ? '' : prev, masked ? '已配置，留空保持不变' : e.env)}</div>`;
   }).join('');
   openModal(existing ? `编辑账号 · ${p.name || providerId}` : `新增账号 · ${p.name || providerId}`, `
     <form id="account-form"><div class="form-grid">
@@ -2422,6 +2447,11 @@ function openAccountEditor(providerId, accountId) {
             <small class="hint">只用于余量 / 套餐查询，不是数据面 API Key；保存后回显 ***。</small></div>`
         : '<p class="sub-note wide">该厂家不需要管理面凭据。</p>'}
     </div>
+    <div class="test-row">
+      <button type="button" class="btn ghost" data-account="test" ${credInputs ? '' : 'hidden'}>测试凭据</button>
+      <small class="hint">用上方填写的 AK/SK 调一次厂家余额接口，验证是否有效；不保存、不计用量</small>
+    </div>
+    <div id="account-test-result" class="test-result" hidden></div>
     <div class="modal-foot">
       <button type="button" class="btn ghost" data-account="cancel">取消</button>
       <button type="button" class="btn primary" data-account="save">保存账号</button>
@@ -2429,8 +2459,39 @@ function openAccountEditor(providerId, accountId) {
   const f = $('account-form');
   if (existing) f.elements.namedItem('acc-id').disabled = true;
   $('modal').querySelector('[data-account="cancel"]').onclick = () => closeModal();
+  f.querySelector('[data-account="test"]').onclick = () => testAccountCreds(providerId, existing);
   armDirtyGuard('account-form');
   $('modal').querySelector('[data-account="save"]').onclick = () => saveAccount(providerId, existing);
+}
+
+// Verify the typed management-plane AK/SK against the vendor's wallet
+// endpoint. Untouched fields fall back to the stored value so an existing
+// account can be re-checked without retyping; the backend answers with
+// supported=False for vendors that have no such endpoint.
+async function testAccountCreds(providerId, existing) {
+  const f = $('account-form');
+  const btn = f.querySelector('[data-account="test"]');
+  const out = $('account-test-result');
+  const prevCreds = (existing && existing.credentials) || {};
+  const credentials = {};
+  f.querySelectorAll('[data-acc-env]').forEach((inp) => {
+    credentials[inp.dataset.accEnv] = inp.value.trim() || prevCreds[inp.dataset.accEnv] || '';
+  });
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = '正在校验管理面凭据…';
+  try {
+    const r = await api('/api/accounts/test', {
+      method: 'POST', body: { provider: providerId, credentials },
+    });
+    const ok = !!r.ok;
+    out.innerHTML = `<div class="test-head ${ok ? 'ok' : 'bad'}">${ok ? '✓ 凭据有效' : '✗ 校验未通过'}</div>`
+      + `<div class="test-detail">${esc(r.message || '')}</div>`;
+  } catch (err) {
+    out.innerHTML = `<div class="test-head bad">✗ 校验失败</div><div class="test-detail">${esc(err.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
 }
 
 function saveAccount(providerId, existing) {
@@ -3014,10 +3075,20 @@ function renderApiKeys(payload) {
   const master = (payload && payload.master) || '';
   const enabled = payload ? payload.master_enabled !== false : true;
   const masterEl = $('master-key-value');
-  masterEl.textContent = master || '未设置（当前网关不校验主密钥）';
+  // Masked until the user clicks 显示; copying never needs the reveal.
+  masterEl.textContent = master
+    ? (state.masterRevealed ? master : maskedText())
+    : '未设置（当前网关不校验主密钥）';
   masterEl.dataset.copy = master;
   masterEl.dataset.enabled = enabled && master ? '1' : '0';
   masterEl.onclick = () => { if (master) copyText(master); };
+  const revealMaster = $('btn-reveal-master');
+  revealMaster.hidden = !master;
+  revealMaster.textContent = state.masterRevealed ? '隐藏' : '显示';
+  revealMaster.onclick = () => {
+    state.masterRevealed = !state.masterRevealed;
+    renderApiKeys(payload);
+  };
 
   const statusEl = $('master-key-status');
   const toggleEl = $('btn-toggle-master');
@@ -3039,6 +3110,9 @@ function renderApiKeys(payload) {
   }
 
   const rows = (payload && payload.keys) || [];
+  // Revealed keys survive a re-render (pause/enable reloads the list); a
+  // fresh page load always starts masked again.
+  if (!(state.keysRevealed instanceof Set)) state.keysRevealed = new Set();
   const kw = (state.keysFilter || '').trim().toLowerCase();
   const shown = rows.filter((r) => !kw
     || `${r.name || ''} ${r.key || ''}`.toLowerCase().includes(kw));
@@ -3054,13 +3128,15 @@ function renderApiKeys(payload) {
   body.innerHTML = shown.map((r) => {
     const when = r.created ? new Date(r.created * 1000).toLocaleString() : '—';
     const active = r.enabled !== false;
+    const revealed = state.keysRevealed.has(r.key);
     return `<tr>
       <td>${esc(r.name)}</td>
-      <td><code data-copy="${esc(r.key)}" title="点击复制">${esc(r.key)}</code></td>
+      <td><code data-copy="${esc(r.key)}" title="点击复制">${esc(revealed ? r.key : maskedText())}</code></td>
       <td>${active ? '<span class="tag active">启用</span>' : '<span class="tag unknown">已暂停</span>'}</td>
       <td>${esc(quotaSummary(r.limits))}</td>
       <td>${when}</td>
-      <td>${active
+      <td><button class="btn small ghost" data-reveal="${esc(r.key)}" title="显示或隐藏">${revealed ? '隐藏' : '显示'}</button>
+        ${active
         ? `<button class="btn small ghost" data-pause="${esc(r.key)}">暂停</button>`
         : `<button class="btn small" data-enable="${esc(r.key)}">启用</button>`}
         <button class="btn small ghost" data-rotate="${esc(r.key)}">轮换</button>
@@ -3070,6 +3146,14 @@ function renderApiKeys(payload) {
   }).join('');
   body.querySelectorAll('[data-copy]').forEach((el) => {
     el.onclick = () => copyText(el.dataset.copy);
+  });
+  body.querySelectorAll('[data-reveal]').forEach((button) => {
+    button.onclick = () => {
+      const k = button.dataset.reveal;
+      if (state.keysRevealed.has(k)) state.keysRevealed.delete(k);
+      else state.keysRevealed.add(k);
+      renderApiKeys(payload);
+    };
   });
   body.querySelectorAll('[data-rotate]').forEach((button) => {
     button.onclick = () => rotateKey(button.dataset.rotate);
@@ -6200,7 +6284,7 @@ function renderVendorCredentials() {
     const shown = cur === '***' ? '' : cur;
     const ph = cur === '***' ? '已配置，留空保持不变' : (cur ? `当前引用 ${cur}` : '未配置（留空则回退厂家级配置）');
     return `<label>${esc(e.label || e.env)}（${esc(e.env)}）</label>
-      <input data-cred-env="${esc(e.env)}" type="text" value="${esc(shown)}" placeholder="${esc(ph)}">`;
+      ${secretInputHTML(`data-cred-env="${esc(e.env)}"`, shown, ph)}`;
   }).join('')
     + '<small class="hint">本渠道自己的管理面凭据（渠道即账号：同一厂家的第二个账号就建第二条渠道各填各的），仅用于余量与免费额度查询（火山引擎填 IAM AK/SK，阿里云百炼填 RAM 用户的 AccessKey ID/Secret，都不是数据面 Key）；提交后回显为 ***，留空保持已配值；渠道未填时查询回退到厂家级配置。</small>'
     + vendorCredHelp(mode.credential_help);
@@ -6593,7 +6677,8 @@ function openChannelEditor(index) {
             <label for="f-api_key">密钥（直接粘贴明文 API Key）</label>
             <span id="provider-links"></span>
           </div>
-          <input id="f-api_key" name="api_key" type="text" value="${esc(c.api_key || '')}" placeholder="直接粘贴 API Key；需要引用环境变量时才写 env:ARK_API_KEY">
+          ${secretInputHTML('id="f-api_key" name="api_key"', c.api_key || '',
+            '直接粘贴 API Key；需要引用环境变量时才写 env:ARK_API_KEY')}
         </div>
         <div class="field wide" id="vendor-credentials" hidden></div>
         ${field('优先级（小者靠前）', 'priority', c.priority ?? 100, { type: 'number' })}
