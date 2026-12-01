@@ -137,21 +137,60 @@ def open_with_proxy(req, timeout, proxy: str = ""):
     return opener.open(req, timeout=timeout)
 
 
-def open_upstream(req, timeout, proxy: str = "", first_byte=None):
+class _PeekedResponse:
+    """open_upstream 预读首字节判死后，把预读字节缓冲住，避免转发时丢掉第一个字节。"""
+
+    def __init__(self, resp, peeked: bytes):
+        self._resp = resp
+        self._peeked = peeked
+
+    def read(self, amt=None):
+        if amt is None:
+            data, self._peeked = self._peeked + self._resp.read(), b""
+            return data
+        if self._peeked:
+            data = self._peeked[:amt]
+            self._peeked = self._peeked[amt:]
+            if len(data) < amt:
+                data += self._resp.read(amt - len(data))
+            return data
+        return self._resp.read(amt)
+
+    def __getattr__(self, name):
+        return getattr(self._resp, name)
+
+    def __enter__(self):
+        self._resp.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        return self._resp.__exit__(*exc)
+
+
+def open_upstream(req, timeout, proxy: str = "", first_byte=None, idle=None,
+                  opener=None):
     """urlopen with a two-phase timeout for streaming relays.
 
     流式请求的语义是「首字节快速到达、之后持续有数据」，用一个长超时同时
     覆盖「等首字」和「等下一个块」会让挂死的上游白等满 timeout。first_byte
     给首字节（连接 + 响应头 + 第一块数据）一个短上限；首字节一到就切回
-    timeout，只约束块间空闲间隔。非流式（first_byte=None）保持原行为。
+    idle（块间空闲上限），避免挂死的上游白等满 timeout。非流式（first_byte=None）
+    保持原行为。
+
+    opener 由调用方注入 server 侧的 open_with_proxy：测试打桩改的是
+    facet.gateway.server.open_with_proxy，注入后桩依然生效。
     """
+    opener = opener or open_with_proxy
     effective = first_byte if first_byte and first_byte < timeout else None
-    resp = open_with_proxy(req, effective or timeout, proxy)
+    resp = opener(req, effective or timeout, proxy)
     if effective is not None:
-        resp.read(1)  # 首字节等不到就让 TimeoutError 冒泡（按上游挂死处理）
+        peeked = resp.read(1)  # 首字节等不到就让 TimeoutError 冒泡（按上游挂死处理）
+        resp = _PeekedResponse(resp, peeked)
         sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
         if sock is not None:
-            sock.settimeout(timeout)
+            # idle 优先于 timeout：首字节之后块间空闲用这个更短的上限
+            idle_eff = idle if idle and idle < timeout else timeout
+            sock.settimeout(idle_eff)
     return resp
 
 
@@ -620,9 +659,18 @@ class Defaults:
     max_cooldown_hours: int = 168
     timeout: int = 120
     # 流式请求的首字节上限（秒）：连接 + 响应头 + 第一块数据必须在这个窗口内
-    # 到达，否则按上游挂死立即轮换。首字节之后由 channel.timeout 约束空闲间隔。
+    # 到达，否则按上游挂死立即轮换。首字节之后由 stream_idle_timeout 约束
+    # 空闲间隔（读循环跨块阻塞时首字节判死不再生效，必须有独立上限）。
     first_byte_timeout: int = 10
+    # 流式首字节之后的块间空闲上限（秒）：上游吐了首字节后沉默（思考期或
+    # 挂死）超过这个窗口即判死轮换。reasoning 模型可能长时间无可见输出，
+    # 但 OpenAI 兼容流式通常持续有 reasoning/content delta，完全沉默即异常。
+    stream_idle_timeout: int = 60
     track_stream_usage: bool = True
+    # 非流式客户端请求是否内部转成上游流式再聚合：非流式时上游把整段生成
+    # 完才回响应头，挂死判读不出来（只能等满 channel.timeout）；流式首
+    # token 秒级到达，聚合回非流式 JSON 返回，客户端无感知。
+    nonstream_via_stream: bool = True
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
     maintenance_hours: int = 24  # 0 disables the daily self-maintenance sweep
@@ -970,6 +1018,9 @@ def parse_config(raw: dict) -> Config:
     track_stream_usage = d.get("track_stream_usage", True)
     if not isinstance(track_stream_usage, bool):
         raise ValueError("defaults.track_stream_usage 必须是 true 或 false")
+    nonstream_via_stream = d.get("nonstream_via_stream", True)
+    if not isinstance(nonstream_via_stream, bool):
+        raise ValueError("defaults.nonstream_via_stream 必须是 true 或 false")
     preempt_quota = d.get("preempt_quota", True)
     if not isinstance(preempt_quota, bool):
         raise ValueError("defaults.preempt_quota 必须是 true 或 false")
@@ -986,7 +1037,9 @@ def parse_config(raw: dict) -> Config:
         max_cooldown_hours=int(d.get("max_cooldown_hours", 168)),
         timeout=int(d.get("timeout", 120)),
         first_byte_timeout=int(d.get("first_byte_timeout", 10)),
+        stream_idle_timeout=int(d.get("stream_idle_timeout", 60)),
         track_stream_usage=track_stream_usage,
+        nonstream_via_stream=nonstream_via_stream,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
         maintenance_hours=int(d.get("maintenance_hours", 24)),

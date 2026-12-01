@@ -545,6 +545,97 @@ def _stream_tokens(data: bytes, protocol: str = OPENAI) -> tuple[int, int, int]:
     return total, prompt, cached
 
 
+def _aggregate_chat_stream(raw: bytes, wire: str) -> bytes:
+    """SSE 流 → OpenAI chat.completion JSON（非流式客户端的上游流式聚合）。
+
+    nonstream_via_stream：上游以流式返回，网关把分块拼回一个完整
+    chat.completion 再按非流式回传。挂死的渠道在首字节阶段就被判死，
+    不会等满 channel.timeout；慢生成依旧完整收尾。
+    """
+    choices: dict = {}
+    usage: dict = {}
+    for line in raw.decode("utf-8", "replace").splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if not payload or payload == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        for choice in event.get("choices") or []:
+            if not isinstance(choice, dict):
+                continue
+            slot = choices.setdefault(
+                int(choice.get("index") or 0), {"message": {}, "finish_reason": None})
+            delta = choice.get("delta") or {}
+            message = slot["message"]
+            content = delta.get("content")
+            if isinstance(content, str) and content:
+                message["content"] = message.get("content", "") + content
+            for key in ("role", "reasoning_content"):
+                value = delta.get(key)
+                if isinstance(value, str) and value and not message.get(key):
+                    message[key] = value
+            for tool in delta.get("tool_calls") or []:
+                if not isinstance(tool, dict):
+                    continue
+                tool_index = int(tool.get("index") or 0)
+                slot_tool = slot.setdefault("tool_calls", {}).setdefault(
+                    tool_index,
+                    {"id": "", "type": "", "function": {"name": "", "arguments": ""}})
+                if tool.get("id"):
+                    slot_tool["id"] = str(tool["id"])
+                if tool.get("type"):
+                    slot_tool["type"] = str(tool["type"])
+                fn = tool.get("function") or {}
+                if fn.get("name"):
+                    slot_tool["function"]["name"] += str(fn["name"])
+                if fn.get("arguments"):
+                    slot_tool["function"]["arguments"] += str(fn["arguments"])
+        if choice.get("finish_reason"):
+            choices.setdefault(
+                int(choice.get("index") or 0), {"message": {}, "finish_reason": None}
+            )["finish_reason"] = str(choice["finish_reason"])
+        if isinstance(event.get("usage"), dict):
+            usage = event["usage"]
+    if not choices and raw:
+        # 个别上游 stream=true 也回一整块 JSON：原样透传。
+        try:
+            event = json.loads(raw.decode("utf-8", "replace"))
+            if isinstance(event, dict) and event.get("choices"):
+                return raw
+        except ValueError:
+            pass
+        return b'{"choices":[]}'
+    ordered = []
+    for index in sorted(choices):
+        slot = choices[index]
+        message = slot["message"]
+        message.setdefault("role", "assistant")
+        message.setdefault("content", "")
+        tool_calls = slot.get("tool_calls")
+        if tool_calls:
+            message["tool_calls"] = [
+                dict(tool, index=i) for i, tool in sorted(tool_calls.items())]
+        ordered.append({"index": index, "message": message,
+                        "finish_reason": slot["finish_reason"] or "stop"})
+    completion = {
+        "id": f"chatcmpl-{secrets.token_hex(12)}",
+        "object": "chat.completion",
+        "created": int(time.time()),
+        "model": wire,
+        "choices": ordered,
+    }
+    if usage:
+        completion["usage"] = usage
+    return json.dumps(completion, ensure_ascii=False).encode("utf-8")
+
+
 def _parse_multipart(headers: dict, body: bytes) -> dict:
     """Parse multipart/form-data request body.
 
@@ -7865,8 +7956,16 @@ class App:
             wire_proto = channel.protocol
             if wire_proto != protocol:
                 payload = convert_request(payload, protocol, wire_proto)
-            if (stream and wire_proto == OPENAI and self.config.defaults.track_stream_usage
-                    and "stream_options" not in payload):
+            # 非流式客户端 → 上游流式聚合：非流式时上游把整段生成完才回响应
+            # 头，挂死的免费渠道只能等满 channel.timeout（60~120s）。改以流
+            # 式调上游，首字节判死即可生效，聚合回非流式 JSON，客户端无感知。
+            aggregate = (not stream and wire_proto == OPENAI
+                         and self.config.defaults.nonstream_via_stream)
+            if aggregate:
+                payload["stream"] = True
+            if (stream or aggregate) and wire_proto == OPENAI \
+                    and self.config.defaults.track_stream_usage \
+                    and "stream_options" not in payload:
                 payload["stream_options"] = {"include_usage": True}
             upstream_path = upstream_path_for(channel.base_url, channel.upstream_path, wire_proto)
             headers = {"Content-Type": "application/json"}
@@ -7901,11 +8000,14 @@ class App:
                 delivery["bad_request"] = str(exc)[:300]
             return (400, "bad_request", 0.0)
         try:
-            # 流式：首字节快速判死（挂死的上游 30s 就轮换），首字节之后
-            # 由 channel.timeout 约束块间空闲间隔；非流式保持原超时行为。
-            fb = self.config.defaults.first_byte_timeout if stream else None
+            # 流式：首字节快速判死（挂死的上游 10s 就轮换），首字节之后
+            # 由 channel.timeout 约束块间空闲间隔；非流式经聚合路径同样
+            # 用首字节判死（上游流式返回，首 token 秒级）。
+            fb = self.config.defaults.first_byte_timeout if (stream or aggregate) else None
+            idle = self.config.defaults.stream_idle_timeout if (stream or aggregate) else None
             resp = open_upstream(req, channel.timeout, channel.proxy,
-                                 first_byte=min(fb, channel.timeout) if fb else None)
+                                 first_byte=min(fb, channel.timeout) if fb else None,
+                                 idle=idle, opener=open_with_proxy)
         except HTTPError as exc:
             raw = exc.read()
             quota, seconds, reason = parse_cooldown(
@@ -7971,6 +8073,15 @@ class App:
                 self.store.states[channel.name].record_latency(time.time() - now)
             try:
                 with resp:
+                    # 桩/非常规 opener 可能不抛 HTTPError 而是直接返回错误状态
+                    # 的响应对象：先按状态码诚实回传，别让聚合路径把它当 200。
+                    if (getattr(resp, "status", 0) or 200) >= 400:
+                        return self._relay(h, resp, protocol, channel, wire,
+                                           attempt, handoff, False, audit, delivery)
+                    if aggregate:
+                        return self._relay_aggregated(
+                            h, resp, protocol, channel, wire, attempt,
+                            handoff, audit, delivery)
                     return self._relay(h, resp, protocol, channel, wire, attempt,
                                        handoff, stream, audit, delivery)
             except (BrokenPipeError, ConnectionResetError):
@@ -8139,7 +8250,14 @@ class App:
                 delivery["cached_tokens"] = stream_cached
             return None
 
-        data = resp.read()
+        return self._relay_json(h, resp, resp.read(), protocol, channel, wire,
+                                delivery, adapter, extra)
+
+    def _relay_json(self, h, resp, data, protocol, channel, wire,
+                    delivery=None, adapter=None, extra=None,
+                    content_type=None):
+        """非流式回传：协议转换 → 记账 → 200 + JSON body。"""
+        extra = extra or {}
         if channel.protocol != protocol:
             # Answer came back in the channel's protocol: convert it back to
             # the client's before relaying (P1-3).
@@ -8172,13 +8290,43 @@ class App:
         if delivery is not None:
             delivery["headers_sent"] = True
         h.send_response(200)
-        h.send_header("Content-Type", resp.headers.get("Content-Type") or "application/json")
+        h.send_header("Content-Type",
+                      content_type or resp.headers.get("Content-Type") or "application/json")
         h.send_header("Content-Length", str(len(data)))
         for key, value in extra.items():
             h.send_header(key, value)
         h.end_headers()
         h.wfile.write(data)
         return None
+
+    def _relay_aggregated(self, h, resp, protocol, channel, wire, attempt,
+                          handoff, audit=None, delivery=None):
+        """非流式客户端 → 上游流式聚合回传。
+
+        上游以 SSE 流式返回（首字节已受 first_byte_timeout 约束），这里把
+        分块拼回一个 chat.completion 再走标准非流式回传。流中途断掉时，
+        客户端还没收到任何字节，可以诚实地按上游故障切换下一候选。
+        """
+        adapter = (delivery or {}).get("adapter")
+        extra = {
+            **dict(audit or {}),
+            "X-Routed-Via": _header_safe(f"{channel.name}/{wire}"),
+            "X-Failover-Count": str(attempt),
+        }
+        if handoff:
+            extra["X-Session-Handoff"] = "1"
+        # _read_upstream 已把传输中断包装成 UpstreamStreamError，由 _forward
+        # 的对应分支按瞬时网络故障冷却 + 切换处理。
+        raw = b""
+        while True:
+            chunk = _read_upstream(resp, 4096)
+            if not chunk:
+                break
+            raw += chunk
+        data = _aggregate_chat_stream(raw, wire)
+        return self._relay_json(h, resp, data, protocol, channel, wire,
+                                delivery, adapter, extra,
+                                content_type="application/json")
 
 
 class _BodyTooLarge(Exception):

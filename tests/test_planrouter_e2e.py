@@ -163,15 +163,17 @@ class EndToEndTests(unittest.TestCase):
             notfound.shutdown()
             notfound.server_close()
 
-    def test_network_error_retried_then_failover(self):
+    def test_network_error_fails_over_and_requeues(self):
         neterr = start("neterror")
         try:
             self._repoint_primary(neterr)
             with self._post() as resp:
                 self.assertEqual(resp.status, 200)
                 self.assertEqual(resp.headers.get("X-Routed-Via"), "backup-plan/model-b")
-            # default network_retries=1: the same channel is hit twice
-            self.assertEqual(neterr.hits, 2)
+            # 瞬时网络错误优先切其它渠道：备用渠道先接手；故障渠道只在
+            # 队列轮回（其它渠道也失败）时才原地补试，network_retries
+            # 约束的正是这个补试名额（全失败场景见 responses 测试的 5 次）。
+            self.assertEqual(neterr.hits, 1)
 
             with urlopen(f"http://127.0.0.1:{self.gateway.server_address[1]}/health",
                          timeout=5) as resp:

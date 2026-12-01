@@ -53,8 +53,8 @@ EXPECTED = {
     "hunyuan/payg": ("one_time", ["one_time", "forever"], "aksk", False,
                      "mgmt_api"),
     "qianfan/agent": ("none", ["none"], "key", False, "none"),
-    # 有 free_quota 但无查询通道（无 cmd、不在 fetcher 表）→ none。
-    "qianfan/payg": ("one_time", ["one_time"], "key", False, "none"),
+    # 显式声明 voucher：¥20 代金券（2026-11 核实，原「每模型 100 万 tokens」已取消）。
+    "qianfan/payg": ("voucher", ["voucher"], "key", False, "none"),
     # 注册代金券三家：显式声明（推断永不产出 voucher）。
     "moonshot/payg": ("voucher", ["voucher"], "key", False, "key_api"),
     "xiaomi/payg": ("voucher", ["voucher"], "key", False, "none"),

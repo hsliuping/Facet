@@ -281,7 +281,10 @@ class EndpointTests(GatewayFixture):
         self.assertEqual(entry["model"], "facet-auto")
         self.assertEqual(entry["channel"], "plan-a")
         self.assertEqual(entry["status"], "ok")
-        self.assertEqual(entry["tokens"], 42)
+        # 非流式客户端请求内部转成上游流式（nonstream_via_stream），假上游
+        # 因此走 OPENAI_SSE 分支，审计记录的是真实上游调用的 usage（15），
+        # 不再是 JSON 分支的 42。
+        self.assertEqual(entry["tokens"], 15)
         self.assertEqual(entry["attempt"], 0)
         self.assertIn("ms", entry)
 

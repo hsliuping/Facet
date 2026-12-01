@@ -124,6 +124,21 @@ class Upstream(BaseHTTPRequestHandler):
                 self.wfile.flush()
                 self.close_connection = True
                 return
+            if mode == "stall" and self.server.stall_first > 0:  # type: ignore[attr-defined]
+                # chunked 首块后沉默：peek 读到了首字节（首字节判死通过），
+                # 但下一个块永远不来 —— 复现线上 120s 才判死的案例，
+                # 网关必须靠 stream_idle_timeout 在空闲窗口内判死轮换。
+                self.server.stall_first -= 1  # type: ignore[attr-defined]
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                payload = TEXT_SSE[0]
+                self.wfile.write(b"%x\r\n" % len(payload) + payload + b"\r\n")
+                self.wfile.flush()
+                time.sleep(5)
+                self.close_connection = True
+                return
             if mode == "stream":
                 data = b"".join(TEXT_SSE)
                 content_type = "text/event-stream"
@@ -154,6 +169,7 @@ def start_upstream():
     httpd.paths = []  # type: ignore[attr-defined]
     httpd.mode = "text"  # type: ignore[attr-defined]
     httpd.truncate_first = 0  # type: ignore[attr-defined]
+    httpd.stall_first = 0  # type: ignore[attr-defined]
     httpd.daemon_threads = True
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
@@ -162,6 +178,9 @@ def start_upstream():
 def config_for(url: str) -> dict:
     return {
         "listen": {"host": "127.0.0.1", "port": 0},
+        # 空闲超时压到 1s：stall 用例断言 ~1s 判死，其余用例的上游都是
+        # 一次性写满 body，read 不会因空闲阻塞，不受影响。
+        "defaults": {"stream_idle_timeout": 1},
         # 本文件测的是 Responses 桥接/流转/故障转移机制，请求里的 "wire-a"
         # 等只是载体名字：显式开启 fallback_unknown 保持按链调度，不依赖
         # 已翻转的默认值（fallback_unknown 现默认拒绝未知名）。
@@ -334,8 +353,15 @@ class ResponsesGatewayTests(unittest.TestCase):
         except HTTPError as exc:
             return exc.code, exc.read()
 
-    def audit(self):
-        return self.httpd.app.audit.recent()  # type: ignore[union-attr]
+    def audit(self, wait: float = 2.0):
+        # 审计行在响应体写完之后才落盘：客户端可能先读到响应，audit()
+        # 立刻读文件会扑空。轮询一小段时间再返回。
+        deadline = time.time() + wait
+        while True:
+            entries = self.httpd.app.audit.recent()  # type: ignore[union-attr]
+            if entries or time.time() >= deadline:
+                return entries
+            time.sleep(0.02)
 
     def test_response_headers_expose_prompt_cache(self):
         req = Request(self.base + "/v1/responses",
@@ -433,17 +459,76 @@ class ResponsesGatewayTests(unittest.TestCase):
         self.assertEqual(entries[0]["status"], "bad_request")
         self.assertEqual(self.upstream.seen, [])
 
-    def test_truncated_upstream_fails_over_then_reports_relay_error(self):
+    def test_truncated_upstream_fails_over_then_reports_transport_error(self):
+        # 非流式客户端的请求经聚合路径（上游 stream=true）转发：上游吐了
+        # 半截 body 就断线，按瞬时传输故障处理——渠道冷却、切换下一候选，
+        # 本渠道排到队尾重试一次；两个渠道都失败后按"全部渠道失败"回 503。
         self.upstream.mode = "truncated"
         status, _ = self.request(
             "POST", "/v1/chat/completions",
             {"model": "wire-a", "messages": [{"role": "user", "content": "hi"}]})
         self.assertEqual(status, 503)
         entries = self.audit()
-        self.assertEqual(len(entries), 2)  # both channels were tried
-        self.assertTrue(all(e["reason"] == "relay_error" for e in entries))
+        # plan-a、plan-b 各失败一次后互相轮换，各再试一次；队列已空时
+        # 最后一个渠道原地补试一次（network_retries=1）。
+        self.assertEqual(len(entries), 5)
+        self.assertTrue(all(e["reason"] == "transient_network" for e in entries))
         self.assertTrue(all(e["http_status"] == 502 for e in entries))
-        self.assertEqual(len(self.upstream.seen), 2)
+        self.assertEqual(len(self.upstream.seen), 5)
+
+    def test_stream_idle_timeout_kills_stalled_upstream(self):
+        # 线上复现：上游吐了首字节（首字节判死通过）后沉默，chunked 流的
+        # read(4096) 在块边界阻塞。没有独立空闲超时只能等满
+        # channel.timeout(120s)；stream_idle_timeout=1 让它 ~1s 判死轮换。
+        self.upstream.mode = "stall"
+        self.upstream.stall_first = 1  # type: ignore[attr-defined]
+        started = time.monotonic()
+        status, raw = self.request(
+            "POST", "/v1/chat/completions",
+            {"model": "wire-a", "messages": [{"role": "user", "content": "hi"}],
+             "stream": True})
+        elapsed = time.monotonic() - started
+        self.assertEqual(status, 200)  # failover 到 plan-b 成功
+        self.assertIn(b"ok", raw)
+        # 上游 5s 后才关连接：耗时必须明显短于这个窗口，否则说明是
+        # 上游 EOF 收尾而非空闲超时判死。
+        self.assertTrue(elapsed < 3.5, f"idle timeout did not fire: {elapsed:.1f}s")
+        entries = self.audit()  # 最新在前
+        self.assertEqual([(e["channel"], e["status"], e["http_status"])
+                          for e in entries],
+                         [("plan-b", "ok", 200),
+                          ("plan-a", "network_error", 502)])
+        self.assertEqual(entries[1]["reason"], "transient_network")
+
+    def test_non_stream_request_is_aggregated_from_upstream_stream(self):
+        # nonstream_via_stream：客户端要非流式，网关以流式调上游再聚合回
+        # 完整 chat.completion——挂死渠道在首字节阶段即被判死，不用等满
+        # channel.timeout。
+        self.upstream.mode = "stream"
+        status, raw = self.request(
+            "POST", "/v1/chat/completions",
+            {"model": "facet-auto", "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(status, 200)
+        obj = json.loads(raw)
+        self.assertEqual(obj["object"], "chat.completion")
+        self.assertEqual(obj["choices"][0]["message"]["content"], "forty-two!")
+        self.assertEqual(obj["choices"][0]["finish_reason"], "stop")
+        self.assertEqual(obj["choices"][0]["message"]["role"], "assistant")
+        self.assertEqual(obj["usage"]["total_tokens"], 15)
+        upstream = self.upstream.seen[-1]
+        self.assertTrue(upstream["stream"])
+        self.assertEqual(upstream["stream_options"], {"include_usage": True})
+
+    def test_non_stream_tool_calls_are_aggregated(self):
+        self.upstream.mode = "stream_tool"
+        status, raw = self.request(
+            "POST", "/v1/chat/completions",
+            {"model": "facet-auto", "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(status, 200)
+        tools = json.loads(raw)["choices"][0]["message"]["tool_calls"]
+        self.assertEqual(tools[0]["id"], "call_1")
+        self.assertEqual(tools[0]["function"]["name"], "shell")
+        self.assertEqual(tools[0]["function"]["arguments"], '{"cmd":"ls"}')
 
     def test_mid_stream_relay_failure_closes_the_connection(self):
         self.upstream.mode = "stream"
@@ -487,10 +572,11 @@ class ResponsesGatewayTests(unittest.TestCase):
         self.assertIn(b"data: [DONE]", raw)
         self.assertNotIn(b'"error"', raw)
         entries = self.audit()
-        # audit() is newest first: plan-b answered after both tries on plan-a
+        # 瞬时网络错误先轮换备用渠道（不原地死等）：plan-a 截断 → 切 plan-b
+        # 也截断 → 队列只剩 plan-a，重连成功。audit() 是最新在前。
         self.assertEqual([(e["channel"], e["status"], e["http_status"]) for e in entries],
-                         [("plan-b", "ok", 200),
-                          ("plan-a", "network_error", 502),
+                         [("plan-a", "ok", 200),
+                          ("plan-b", "network_error", 502),
                           ("plan-a", "network_error", 502)])
         self.assertEqual([e["reason"] for e in entries[1:]],
                          ["transient_network"] * 2)

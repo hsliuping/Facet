@@ -1308,8 +1308,11 @@ class StreamCancelTests(unittest.TestCase):
                     h, OPENAI, self.channel, "wire-a",
                     {"messages": [], "stream": True}, 0, False)
         self.assertIsNone(result)
-        self.assertEqual(h.writes, 2)
-        self.assertEqual(h.sent, [SSE_DELTA, SSE_USAGE_7])
+        # peek 预读的字节与紧随其后的一块会在首个 read(4096) 里合并回填：
+        # 首个写出的块包含两段 SSE（生产上这保证首字节判死窗口覆盖到
+        # 第一个 4K 块，挂死上游仍可在 headers 发出前 failover）。
+        self.assertEqual(h.writes, 1)
+        self.assertEqual(h.sent, [SSE_DELTA + SSE_USAGE_7])
         self.assertEqual(resp.closed, 1)
         rec.assert_called_once()
         self.assertEqual(rec.call_args[0], ("plan-a", True, 7))
