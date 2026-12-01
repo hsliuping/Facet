@@ -166,6 +166,35 @@ docker compose up -d         # 控制台 http://localhost:8787（ROUTER_PORT 可
   AK/SK 用 `VOLC_ACCESSKEY` / `VOLC_SECRETKEY`（也可在控制台渠道编辑器里填，
   UI 配置优先）。
 
+### 国内服务器拉镜像加速
+
+直连 `docker.io` 常超时（实测国内服务器约 60s 后 fail）。给 Docker 配镜像
+加速（一次配好，`docker pull` 与 compose 拉镜像都生效）：
+
+```bash
+sudo mkdir -p /etc/docker
+sudo tee /etc/docker/daemon.json <<'EOF'
+{
+  "registry-mirrors": [
+    "https://docker.1ms.run",
+    "https://docker.m.daocloud.io"
+  ]
+}
+EOF
+sudo systemctl restart docker
+```
+
+验证：`sudo docker info | grep -A3 'Registry Mirrors'`，再 `docker pull alpine:3.20` 实测。
+
+也可临时走代理拉取而不改配置（compose 镜像 tag 与 `compose.yaml` 不一致时，
+拉完打个 tag 再起容器）：
+
+```bash
+sudo docker pull docker.1ms.run/hsliup/facet:latest
+sudo docker tag docker.1ms.run/hsliup/facet:latest facet:test
+cd /opt/facet && sudo docker compose up -d --force-recreate router
+```
+
 ## 服务化运行
 
 `facet serve` 的完整参数：
