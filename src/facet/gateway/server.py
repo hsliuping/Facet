@@ -6585,6 +6585,9 @@ class App:
         failures: list[dict] = []
         queue = list(candidates[: self.config.defaults.max_failover + 1])
         swapped: set[str] = set()
+        # 每个渠道在本请求内的失败次数：瞬时错误优先让备用渠道接手，本渠道
+        # 排到队尾等回头；只有没有其它渠道时才原地重连同一渠道。
+        tried: dict[str, int] = {}
         while queue:
             channel, wire = queue.pop(0)
             for try_no in range(self.config.defaults.network_retries + 1):
@@ -6625,10 +6628,17 @@ class App:
                     "reason": reason,
                     "cooldown_seconds": round(error[2], 1),
                 })
+                tried[channel.name] = tried.get(channel.name, 0) + 1
                 if reason != "transient_network":
                     spare = self._spare_after_failure(channel, wire, decision, swapped)
                     if spare:
                         queue.insert(0, (channel, spare))
+                    break
+                # 瞬时网络错误：还有备用渠道就把它排到队尾，先让其它渠道
+                # 接手；队列已空（没有其它渠道）才由 for 循环原地重连。
+                if queue:
+                    if tried[channel.name] <= self.config.defaults.network_retries:
+                        queue.append((channel, wire))
                     break
 
         _json(h, 503, {
@@ -6904,6 +6914,9 @@ class App:
         failures: list[dict] = []
         queue = list(candidates[: self.config.defaults.max_failover + 1])
         swapped: set[str] = set()
+        # 每个渠道在本请求内的失败次数：瞬时错误优先让备用渠道接手，本渠道
+        # 排到队尾等回头；只有没有其它渠道时才原地重连同一渠道。
+        tried: dict[str, int] = {}
         while queue:
             channel, wire = queue.pop(0)
             for try_no in range(self.config.defaults.network_retries + 1):
@@ -6943,10 +6956,17 @@ class App:
                     "reason": reason,
                     "cooldown_seconds": round(error[2], 1),
                 })
+                tried[channel.name] = tried.get(channel.name, 0) + 1
                 if reason != "transient_network":
                     spare = self._spare_after_failure(channel, wire, decision, swapped)
                     if spare:
                         queue.insert(0, (channel, spare))
+                    break
+                # 瞬时网络错误：还有备用渠道就把它排到队尾，先让其它渠道
+                # 接手；队列已空（没有其它渠道）才由 for 循环原地重连。
+                if queue:
+                    if tried[channel.name] <= self.config.defaults.network_retries:
+                        queue.append((channel, wire))
                     break
 
         _json(h, 503, {
@@ -7250,6 +7270,9 @@ class App:
         failures: list[dict] = []
         queue = list(candidates[: self.config.defaults.max_failover + 1])
         swapped: set[str] = set()
+        # 每个渠道在本请求内的失败次数：瞬时错误优先让备用渠道接手，本渠道
+        # 排到队尾等回头；只有没有其它渠道时才原地重连同一渠道。
+        tried: dict[str, int] = {}
         while queue:
             channel, wire = queue.pop(0)
             for try_no in range(self.config.defaults.network_retries + 1):
@@ -7289,10 +7312,17 @@ class App:
                     "reason": reason,
                     "cooldown_seconds": round(error[2], 1),
                 })
+                tried[channel.name] = tried.get(channel.name, 0) + 1
                 if reason != "transient_network":
                     spare = self._spare_after_failure(channel, wire, decision, swapped)
                     if spare:
                         queue.insert(0, (channel, spare))
+                    break
+                # 瞬时网络错误：还有备用渠道就把它排到队尾，先让其它渠道
+                # 接手；队列已空（没有其它渠道）才由 for 循环原地重连。
+                if queue:
+                    if tried[channel.name] <= self.config.defaults.network_retries:
+                        queue.append((channel, wire))
                     break
 
         _json(h, 503, {
@@ -7715,12 +7745,14 @@ class App:
         attempt = 0
         queue = list(candidates[: self.config.defaults.max_failover + 1])
         swapped: set[str] = set()
+        # 每个渠道在本请求内的失败次数：瞬时错误优先让备用渠道接手，本渠道
+        # 排到队尾等回头；只有没有其它渠道时才原地重连同一渠道。
+        tried: dict[str, int] = {}
         while queue:
             channel, wire = queue.pop(0)
-            # Transient network errors (URLError/timeout/OSError) happen before
-            # any byte reaches the client, so the same channel is retried
-            # immediately (half_open lets the re-check pass). Any other failure
-            # moves on to the next candidate.
+            # 非瞬时错误（HTTP 级）立即换下一个候选；瞬时网络错误先交给其它
+            # 渠道，本渠道排到队尾回头重试（half_open 探测），队列空了才原地
+            # 重连。
             for try_no in range(self.config.defaults.network_retries + 1):
                 now = time.time()
                 with self.store.lock:
@@ -7796,10 +7828,17 @@ class App:
                     "reason": reason,
                     "cooldown_seconds": round(error[2], 1),
                 })
+                tried[channel.name] = tried.get(channel.name, 0) + 1
                 if reason != "transient_network":
                     spare = self._spare_after_failure(channel, wire, decision, swapped)
                     if spare:
                         queue.insert(0, (channel, spare))
+                    break
+                # 瞬时网络错误：还有备用渠道就把它排到队尾，先让其它渠道
+                # 接手；队列已空（没有其它渠道）才由 for 循环原地重连。
+                if queue:
+                    if tried[channel.name] <= self.config.defaults.network_retries:
+                        queue.append((channel, wire))
                     break
 
         _json(h, 503, {

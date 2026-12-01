@@ -621,7 +621,7 @@ class Defaults:
     timeout: int = 120
     # 流式请求的首字节上限（秒）：连接 + 响应头 + 第一块数据必须在这个窗口内
     # 到达，否则按上游挂死立即轮换。首字节之后由 channel.timeout 约束空闲间隔。
-    first_byte_timeout: int = 30
+    first_byte_timeout: int = 10
     track_stream_usage: bool = True
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
@@ -985,7 +985,7 @@ def parse_config(raw: dict) -> Config:
         sticky_minutes=int(d.get("sticky_minutes", 30)),
         max_cooldown_hours=int(d.get("max_cooldown_hours", 168)),
         timeout=int(d.get("timeout", 120)),
-        first_byte_timeout=int(d.get("first_byte_timeout", 30)),
+        first_byte_timeout=int(d.get("first_byte_timeout", 10)),
         track_stream_usage=track_stream_usage,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
