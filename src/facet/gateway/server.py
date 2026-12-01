@@ -53,6 +53,7 @@ from .core import (
     ensure_channel_ids, explicit_models,
     open_with_proxy, parse_cooldown, parse_config, parse_free_quota,
     resolve_model, resolve_secret, upstream_path_for, vision_wire,
+    open_upstream,
 )
 from .keys import KeyStore
 from .notifier import ReminderService
@@ -7861,7 +7862,11 @@ class App:
                 delivery["bad_request"] = str(exc)[:300]
             return (400, "bad_request", 0.0)
         try:
-            resp = open_with_proxy(req, channel.timeout, channel.proxy)
+            # 流式：首字节快速判死（挂死的上游 30s 就轮换），首字节之后
+            # 由 channel.timeout 约束块间空闲间隔；非流式保持原超时行为。
+            fb = self.config.defaults.first_byte_timeout if stream else None
+            resp = open_upstream(req, channel.timeout, channel.proxy,
+                                 first_byte=min(fb, channel.timeout) if fb else None)
         except HTTPError as exc:
             raw = exc.read()
             quota, seconds, reason = parse_cooldown(

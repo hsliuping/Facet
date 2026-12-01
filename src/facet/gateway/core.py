@@ -137,6 +137,24 @@ def open_with_proxy(req, timeout, proxy: str = ""):
     return opener.open(req, timeout=timeout)
 
 
+def open_upstream(req, timeout, proxy: str = "", first_byte=None):
+    """urlopen with a two-phase timeout for streaming relays.
+
+    流式请求的语义是「首字节快速到达、之后持续有数据」，用一个长超时同时
+    覆盖「等首字」和「等下一个块」会让挂死的上游白等满 timeout。first_byte
+    给首字节（连接 + 响应头 + 第一块数据）一个短上限；首字节一到就切回
+    timeout，只约束块间空闲间隔。非流式（first_byte=None）保持原行为。
+    """
+    effective = first_byte if first_byte and first_byte < timeout else None
+    resp = open_with_proxy(req, effective or timeout, proxy)
+    if effective is not None:
+        resp.read(1)  # 首字节等不到就让 TimeoutError 冒泡（按上游挂死处理）
+        sock = getattr(getattr(getattr(resp, "fp", None), "raw", None), "_sock", None)
+        if sock is not None:
+            sock.settimeout(timeout)
+    return resp
+
+
 # Vendors gate on client identity headers. OpenCode Go's Cloudflare rules
 # reject generic library user agents (Python-urllib/* -> HTTP 403 "error
 # code: 1010"), and since 2026-09-05 it also requires a stable
@@ -601,6 +619,9 @@ class Defaults:
     sticky_minutes: int = 30
     max_cooldown_hours: int = 168
     timeout: int = 120
+    # 流式请求的首字节上限（秒）：连接 + 响应头 + 第一块数据必须在这个窗口内
+    # 到达，否则按上游挂死立即轮换。首字节之后由 channel.timeout 约束空闲间隔。
+    first_byte_timeout: int = 30
     track_stream_usage: bool = True
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
@@ -964,6 +985,7 @@ def parse_config(raw: dict) -> Config:
         sticky_minutes=int(d.get("sticky_minutes", 30)),
         max_cooldown_hours=int(d.get("max_cooldown_hours", 168)),
         timeout=int(d.get("timeout", 120)),
+        first_byte_timeout=int(d.get("first_byte_timeout", 30)),
         track_stream_usage=track_stream_usage,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
