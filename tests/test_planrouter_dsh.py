@@ -433,7 +433,10 @@ class BundleRootTest(unittest.TestCase):
         (pkg.parent / "package.json").write_text(
             json.dumps({"name": "@deepseek-ai/dsh", "version": "0.2.2-rc.1"}),
             encoding="utf-8")
+        # find_cli 按平台选 shim 名（win32 → dsh.cmd，其余 → dsh），两种都铺上，
+        # 用例即可在任意 CI 平台模拟对方平台的布局。
         (venv / "dsh").write_text("#!/bin/sh\n", encoding="utf-8")
+        (venv / "dsh.cmd").write_text("@echo off\r\n", encoding="utf-8")
         module = (venv / "lib" / "python3.12" / "site-packages"
                   / "facet" / "gateway" / "dsh.py")
         module.parent.mkdir(parents=True)
