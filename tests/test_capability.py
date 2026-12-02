@@ -159,6 +159,35 @@ class VisionGateTests(unittest.TestCase):
         self.assertEqual(kept, [])
         self.assertEqual(skipped[0]["reason"], "capability_unverified")
 
+    def test_registry_data_passes_without_store(self):
+        # 已有采集数据的模型：注册表说了算，请求时不等 sweep。
+        kept, skipped = vision_gate([(_channel("百炼收费"), "qwen3.7-flash")], None)
+        self.assertEqual([c.name for c, _ in kept], ["百炼收费"])
+        self.assertEqual(skipped, [])
+
+    def test_registry_text_only_excluded_without_store(self):
+        kept, skipped = vision_gate([(_channel("MiniMax"), "minimax-m2")], None)
+        self.assertEqual(kept, [])
+        self.assertEqual(skipped[0]["reason"], "registry_text_only")
+
+    def test_registry_wins_over_probe_store(self):
+        # 数据为主：注册表说 capable，即使探测结论不同也放行。
+        with tempfile.TemporaryDirectory() as d:
+            store = self._store(d, [("百炼收费", "qwen3.7-flash",
+                                    capability.TEXT_ONLY)])
+            kept, _ = vision_gate([(_channel("百炼收费"), "qwen3.7-flash")], store)
+            self.assertEqual([c.name for c, _ in kept], ["百炼收费"])
+
+    def test_unknown_id_falls_to_probe_store(self):
+        # 注册表没有的小众 id 才走探测结论兜底。
+        with tempfile.TemporaryDirectory() as d:
+            store = self._store(d, [("电信免费", "xing4.1-preview",
+                                     capability.TEXT_ONLY)])
+            kept, skipped = vision_gate(
+                [(_channel("电信免费"), "xing4.1-preview")], store)
+            self.assertEqual(kept, [])
+            self.assertEqual(skipped[0]["reason"], "capability_text_only")
+
 
 if __name__ == "__main__":
     unittest.main()

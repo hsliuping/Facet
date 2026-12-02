@@ -1443,22 +1443,34 @@ class HealthProber:
 
 
 def vision_gate(candidates, capabilities) -> tuple[list, list]:
-    """Visual-request gate: config marks first, capability store otherwise.
+    """Visual-request gate: config marks first, registry data, probe last.
 
-    Module-level so tests can drive it without a full App. Unmarked channels
-    must carry a "capable" verdict from the verification sweep; unknown ones
-    are skipped as capability_unverified (never assume vision from silence).
+    Config marks are the operator's override. Unmarked channels consult the
+    model registry (center ledger then bundled modalities.input): a known
+    model is adopted as-is — capable passes, text_only is skipped — because
+    collected data beats a live probe. Only ids the registry does not
+    describe fall through to the capability store (the verification sweep's
+    image probe); an unverified unknown is skipped as capability_unverified
+    (never assume vision from silence).
     """
     kept, skipped = [], []
     for channel, wire in candidates:
         unmarked = channel.vision is None and not channel.vision_model
         if unmarked:
-            verdict = capabilities.verdict(channel.name, wire) if capabilities else None
+            verdict, _source = bench_mod.vision_lookup(wire)
             if verdict == capability_mod.CAPABLE:
+                kept.append((channel, wire))
+                continue
+            if verdict == capability_mod.TEXT_ONLY:
+                skipped.append({"channel": channel.name, "wire_model": wire,
+                                "reason": "registry_text_only"})
+                continue
+            stored = capabilities.verdict(channel.name, wire) if capabilities else None
+            if stored == capability_mod.CAPABLE:
                 kept.append((channel, wire))
             else:
                 skipped.append({"channel": channel.name, "wire_model": wire,
-                                "reason": ("capability_text_only" if verdict == capability_mod.TEXT_ONLY
+                                "reason": ("capability_text_only" if stored == capability_mod.TEXT_ONLY
                                            else "capability_unverified")})
             continue
         if not channel_takes_images(channel, wire):
@@ -3283,35 +3295,28 @@ class App:
         return value
 
     def _check_vendor_binding(self, config: Config) -> None:
-        """Every channel must be bound to a real vendor entry.
+        """A bound channel must name a real vendor entry.
 
-        Creation is strongly bound: a channel that was not in the previous
-        config needs a complete provider+mode pair, and any pair must exist
-        in the vendor registry (builtin + overlay). Channels that predate
-        vendor bookkeeping stay tolerated until they are edited. Enforcement
-        is file-deployment-only: without a config file (library/test embeds)
-        there is no on-disk previous state to anchor the legacy rule on.
+        A channel may be vendor-less: ``provider`` and ``mode`` both empty is
+        a custom channel — any OpenAI-compatible endpoint wired up by hand
+        (console「快速添加」), not limited to the builtin registry. The moment
+        either field is set, the pair must be complete and exist in the vendor
+        registry (builtin + overlay). Enforcement is file-deployment-only:
+        without a config file (library/test embeds) there is no on-disk
+        previous state to anchor the rule on.
         """
         if not self.config_path:
             return
-        legacy = {
-            c.get("name") for c in (self.raw.get("channels") or [])
-            if isinstance(c, dict)
-        }
         registry = {p.get("id"): p for p in self.providers
                     if isinstance(p, dict) and p.get("id")}
         for channel in config.channels:
             provider, mode = channel.provider, channel.mode
             if not provider and not mode:
-                if channel.name in legacy:
-                    continue  # predates vendor bookkeeping; tolerated
-                raise ValueError(
-                    f"渠道 {channel.name} 必须选择厂家："
-                    "请填写 provider 与 mode 后再创建")
+                continue  # 自定义渠道：不绑定厂家
             if not provider or not mode:
                 raise ValueError(
                     f"渠道 {channel.name} 的厂家信息不完整："
-                    "provider 与 mode 必须同时提供")
+                    "provider 与 mode 必须同时提供（都不填即自定义渠道）")
             vendor = registry.get(provider)
             if vendor is None:
                 raise ValueError(
@@ -3933,16 +3938,21 @@ class App:
         that CLI and keep only models with free quota left; when the
         management credentials are missing but the mode declares a
         ``free_models`` subset, the pull falls back to that curated list.
-        The background catalog sweep keeps using the data-plane route.
+        The background catalog sweep keeps using the data-plane route, and
+        the console pull retries transient transport errors (a flaky Docker
+        VM NAT can drop a random TLS handshake even for a healthy channel).
         """
         return self._record_catalog_result(
-            self._fetch_catalog(channel, allow_ark_quota))
+            self._fetch_catalog(channel, allow_ark_quota, attempts=3))
 
-    def _fetch_catalog(self, channel, allow_ark_quota: bool = False) -> dict:
+    def _fetch_catalog(self, channel, allow_ark_quota: bool = False,
+                       attempts: int = 1) -> dict:
         """Fetch half of probe_channel_models: no store writes, no probe log.
 
         Pure upstream I/O, so the background sweep may run several of these
-        concurrently (see refresh_all_catalogs).
+        concurrently (see refresh_all_catalogs). attempts goes to
+        probe_models: the sweep stays at 1 so a total outage cannot stall it
+        for attempts × timeout per channel.
         """
         if not isinstance(channel, dict):
             raise ValueError("channel 必须是对象")
@@ -5690,10 +5700,11 @@ class App:
 
         Config marks are the operator's word: `vision: false` excludes,
         `vision: [wire, ...]` restricts, `vision_model`/`vision: true` include.
-        Unmarked channels must prove themselves through the capability store
-        (the verification sweep's image probe); an unverified channel never
-        takes an image request — a text-only model answering 200 with "I
-        cannot see images" gives the caller garbage with no failure signal.
+        Unmarked channels are judged by collected data first (the model
+        registry's modalities); only ids missing there need the capability
+        store's probe verdict, and an unverified channel never takes an image
+        request — a text-only model answering 200 with "I cannot see images"
+        gives the caller garbage with no failure signal.
         """
         return vision_gate(candidates,
                            getattr(self, "capabilities", None))

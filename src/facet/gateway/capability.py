@@ -1,13 +1,12 @@
 """Model capability store: verified per-channel model abilities.
 
-Routing used to trust *config-declared* vision marks only; channels without
-one were silently assumed capable, so a text-only model (电信 xing4.1-preview)
-could swallow an image request and answer "I cannot see images" with a 200 —
-no failure signal, no failover. The capability verification sweep closes that
-loop: every enabled channel without a config mark gets one tiny solid-color
-image probe; the judged verdict ("capable" / "text_only") is stored here and
-the vision filter refuses unverified channels until the sweep fills their
-data. Config marks always win over stored verdicts (operator override).
+Routing judges vision in three tiers: config-declared marks first (operator
+override), then the model registry (center ledger / bundled modalities.input
+— collected data, no probe needed), and this store last: it holds live image
+probe verdicts from the verification sweep, run only for niche ids missing
+from the registry. A text-only model that quietly answered "I cannot see
+images" with a 200 — no failure signal, no failover — is what this closes.
+Config marks always win over stored verdicts (operator override).
 """
 from __future__ import annotations
 

@@ -84,11 +84,16 @@ class BindingTestBase(unittest.TestCase):
 
 
 class VendorBindingTests(BindingTestBase):
-    def test_new_channel_requires_vendor(self):
-        with self.assertRaisesRegex(ValueError, "new-ch.*必须选择厂家"):
-            self.apply([self.raw["channels"][0],
-                        {"name": "new-ch", "base_url": "https://x.example/v1",
-                         "api_key": "k", "models": {"auto": "a"}}])
+    def test_new_channel_without_vendor_allowed(self):
+        """自定义渠道（控制台「快速添加」）：provider/mode 都为空即可保存，
+        不必落在厂家注册表里。"""
+        self.apply([self.raw["channels"][0],
+                    {"name": "new-ch", "base_url": "https://x.example/v1",
+                     "api_key": "k", "models": {"m": "m"}}])
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        new = next(c for c in saved["channels"] if c["name"] == "new-ch")
+        self.assertFalse(new.get("provider") or new.get("mode"))
+        self.assertEqual(new["api_key"], "k")
 
     def test_unknown_provider_rejected(self):
         channel = nvidia_channel()

@@ -50,6 +50,62 @@ def test_b1_new_channel_syncs_list_and_config(config_path, console, api):
 
 
 @pytest.mark.mutating
+def test_quick_add_custom_channel_without_vendor(config_path, console, api):
+    """快速添加：地址 + 密钥 + 模型名三步落地，不选厂家也能保存并进 default 链。"""
+    console.nav("channels")
+    console.wait_cards("#channel-list", 2)
+
+    console.el("#btn-quick-add").click()
+    console.wait_modal()
+    # 贴的是完整接口地址：保存时去掉 /chat/completions；名称留空 → 从域名推导。
+    console.el("#f-base_url").fill("https://api.example.com/v1/chat/completions")
+    console.el("#f-api_key").fill("sk-quick")
+    console.el("#f-models").fill("gpt-4o-mini")
+    with console.expect_api("/api/config"):
+        console.el('#quick-form button[type="submit"]').click()
+    console.wait_cards("#channel-list", 3)
+
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    ch = next(c for c in cfg["channels"] if c["name"] == "example-com")
+    assert ch["base_url"] == "https://api.example.com/v1"
+    assert ch["protocol"] == "openai"
+    assert ch["api_key"] == "sk-quick"
+    assert ch["models"] == {"gpt-4o-mini": "gpt-4o-mini"}
+    assert not ch.get("provider") and not ch.get("mode")
+    default = next(r for r in cfg["routes"]
+                   if r["name"] == "default" and r["protocol"] == "openai")
+    assert "example-com" in default["channels"]
+
+    # 名称可以自己填；与已有渠道重名会被拦下，改掉后才能保存。
+    console.el("#btn-quick-add").click()
+    console.wait_modal()
+    console.el("#f-base_url").fill("http://127.0.0.1:8080/v1")
+    console.el("#f-models").fill("qwen3")
+    console.el("#f-name").fill("test-channel")
+    console.el('#quick-form button[type="submit"]').click()
+    expect(console.el("#f-name")).to_have_js_property("value", "test-channel")  # 弹窗未关
+    console.wait_modal()
+    console.el("#f-name").fill("my-llm")
+    console.el("#f-tier").select_option("free")
+    with console.expect_api("/api/config"):
+        console.el('#quick-form button[type="submit"]').click()
+    console.wait_cards("#channel-list", 4)
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    assert "my-llm" in [c["name"] for c in cfg["channels"]]
+
+    # 自定义渠道回炉完整编辑器：不选厂家也能原样保存（以前会被「必须选择厂家」拦下）。
+    index = [c["name"] for c in cfg["channels"]].index("my-llm")
+    console.el(f'button[data-action="edit"][data-index="{index}"]').click()
+    console.wait_modal()
+    console.el("#f-name").fill("my-llm-renamed")
+    with console.expect_api("/api/config"):
+        console.el('#editor-form button[type="submit"]').click()
+    cfg = json.loads(config_path.read_text(encoding="utf-8"))
+    names = [c["name"] for c in cfg["channels"]]
+    assert "my-llm-renamed" in names and "my-llm" not in names
+
+
+@pytest.mark.mutating
 def test_b2_edit_preserves_masked_key(config_path, console, api):
     """[B2] 编辑已有渠道：密钥框显示 *** 原样保存 -> 后端密钥仍为原值 sk-test-key"""
     console.nav("channels")

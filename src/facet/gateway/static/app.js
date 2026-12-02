@@ -6649,11 +6649,13 @@ async function showGuideOverlay(pid) {
   }
 }
 
-function openChannelEditor(index) {
+function openChannelEditor(index, prefill) {
   state.editing = index;
   let c = index >= 0 ? state.config.channels[index] : {
     name: '', protocol: 'openai', base_url: '', api_key: '', models: { auto: '' },
     priority: 100, cooldown_minutes: 300, enabled: true, rate: {}, tier: '', tiers: {},
+    // 快速添加的「高级设置」带着已填内容转过来。
+    ...(prefill || {}),
   };
   // 注册表联动纠偏：注册表修正 base_url 不会回填已保存的渠道，存量渠道可能
   // 存着「计费模式=A + 另一模式 B 的 base_url」这种互相矛盾的值（编辑器只按
@@ -6761,7 +6763,6 @@ function openChannelEditor(index) {
       </div>
     </form>`);
   $('editor-cancel').onclick = () => closeModal();
-  armDirtyGuard('editor-form');
   $('editor-test').onclick = testChannelEditor;
   const tmInput = $('editor-test-model');
   $('editor-test-model-btn').onclick = () => toggleTestModelDrop();
@@ -6818,6 +6819,186 @@ function openChannelEditor(index) {
   renderProviderLinks();
   renderVendorCredentials();
   renderRatePresets();
+  // 脏检查快照必须在动态行（模型计费 / 额度包 / 厂家凭据）渲染完之后拍：
+  // 否则刚打开就点取消也会被判成「有未保存的修改」。
+  armDirtyGuard('editor-form');
+}
+
+// ---- 快速添加：任意 OpenAI 兼容端点，三个必填项（地址 / 密钥 / 模型名）----
+// 不必落在内置厂家注册表里：渠道 provider/mode 留空即自定义渠道；名称可填，
+// 留空则从域名推导。其余字段取与完整编辑器相同的默认值。要配代理、限速、
+// 模型计费标注等，点「高级设置」带着已填内容转去完整编辑器。
+function quickBaseUrl(raw) {
+  const url = (raw || '').trim().replace(/\/+$/, '');
+  // 用户常把完整接口地址贴进来：去掉结尾的 /chat/completions，转发时网关自己补。
+  return url.replace(/\/chat\/completions$/i, '');
+}
+
+function quickNameFromUrl(baseUrl) {
+  let host = '';
+  let port = '';
+  try {
+    const u = new URL(baseUrl);
+    host = u.hostname;
+    if (u.port && !['80', '443'].includes(u.port)) port = '-' + u.port;
+  } catch (_) { /* 地址非法时保存入口会拦，这里只管取名 */ }
+  const base = (host.replace(/^(api|www)\./, '').replace(/[^a-z0-9]+/gi, '-') + port)
+    .replace(/^-+|-+$/g, '').toLowerCase() || 'custom';
+  const taken = new Set((state.config.channels || []).map((c) => c.name));
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n++;
+  return `${base}-${n}`;
+}
+
+function openQuickAdd() {
+  openModal('快速添加渠道', `
+    <form id="quick-form">
+      <div class="form-grid">
+        <div class="field wide">
+          <label for="f-base_url">接口地址（base_url）</label>
+          <input id="f-base_url" name="base_url" type="text" value="" placeholder="https://api.example.com/v1" spellcheck="false">
+          <small class="hint">填到版本号即可（如 /v1），网关自己补 /chat/completions；贴完整接口地址也行。</small>
+        </div>
+        <div class="field wide">
+          <label for="f-api_key">API Key</label>
+          ${secretInputHTML('id="f-api_key" name="api_key"', '', '本地无鉴权端点（Ollama / LM Studio 等）可留空')}
+        </div>
+        ${field('模型名', 'models', '', { wide: true, textarea: true, rows: 4,
+          hint: '每行一个，按原名对外提供；写 别名=上游模型名 可改别名；单独一行 * 表示透传任意模型名' })}
+        ${field('渠道名称（留空自动取域名）', 'name', '', { placeholder: '自动生成' })}
+        <div class="field"><label for="f-tier">计费</label>
+          <select id="f-tier" name="tier">
+            <option value="">自动推断（按订阅）</option>
+            <option value="free">免费（进免费池）</option>
+            <option value="paid">收费</option>
+          </select></div>
+      </div>
+      <div class="test-row">
+        <button type="button" class="btn ghost" id="quick-fetch-models">从上游拉取模型</button>
+        <button type="button" class="btn ghost" id="quick-test">测试连接</button>
+        <button type="button" class="btn ghost" id="quick-advanced">高级设置</button>
+      </div>
+      <div id="quick-model-list" class="channel-picker" hidden></div>
+      <div id="test-result" class="test-result" hidden></div>
+      <div class="modal-foot">
+        <button type="button" class="btn ghost" id="quick-cancel">取消</button>
+        <button type="submit" class="btn primary">添加</button>
+      </div>
+    </form>`);
+  const f = $('quick-form');
+  const modelsBox = f.elements.namedItem('models');
+  // 名称框留空就用域名推导的那个：把它实时放进 placeholder，用户看得到会用什么名。
+  const nameBox = f.elements.namedItem('name');
+  const syncName = () => {
+    const auto = quickNameFromUrl(quickBaseUrl(f.elements.namedItem('base_url').value));
+    nameBox.placeholder = auto === 'custom' ? '留空自动生成' : '留空则为 ' + auto;
+  };
+  syncName();
+  f.elements.namedItem('base_url').addEventListener('input', syncName);
+  $('quick-cancel').onclick = () => closeModal();
+  armDirtyGuard('quick-form');
+  $('quick-test').onclick = () => {
+    const first = Object.values(quickDraft().models).find((m) => m !== '*') || '';
+    return runProbe($('quick-test'), [quickDraft()], first);
+  };
+  $('quick-fetch-models').onclick = quickFetchModels;
+  $('quick-model-list').onclick = (e) => {
+    const chip = e.target.closest('[data-quick-model]');
+    if (!chip) return;
+    const lines = modelsBox.value.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (!lines.includes(chip.dataset.quickModel)) lines.push(chip.dataset.quickModel);
+    modelsBox.value = lines.join('\n');
+  };
+  $('quick-advanced').onclick = () => {
+    const draft = quickDraft();
+    closeModal(true);
+    openChannelEditor(-1, draft);
+  };
+  f.onsubmit = (e) => { e.preventDefault(); saveQuickAdd(); };
+}
+
+function quickDraft() {
+  const f = $('quick-form');
+  const val = (n) => (f.elements.namedItem(n)?.value ?? '').trim();
+  const baseUrl = quickBaseUrl(val('base_url'));
+  const models = parseModels(val('models'));
+  // 测试连接 / 后续体检默认打第一个具体模型（* 透传没有可打的名字）。
+  const first = Object.values(models).find((m) => m !== '*');
+  return {
+    name: val('name') || quickNameFromUrl(baseUrl),
+    protocol: 'openai',
+    base_url: baseUrl,
+    api_key: val('api_key'),
+    priority: 100,
+    cooldown_minutes: 300,
+    rate: {},
+    models,
+    enabled: true,
+    tier: val('tier'),
+    tiers: {},
+    ...(first ? { test_model: first } : {}),
+  };
+}
+
+async function quickFetchModels() {
+  const button = $('quick-fetch-models');
+  const list = $('quick-model-list');
+  const draft = quickDraft();
+  if (!/^https?:\/\//i.test(draft.base_url)) {
+    return failField($('f-base_url'), '先填接口地址再拉取模型');
+  }
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = '拉取中…';
+  try {
+    const result = await api('/api/probe/models', { method: 'POST', body: { channel: draft } });
+    if (!result.ok) {
+      throw new Error((result.error || '拉取失败') + (result.hint ? ' — ' + result.hint : ''));
+    }
+    const models = result.models || [];
+    list.hidden = false;
+    list.innerHTML = models.length
+      ? '<div class="hint">点模型名加入：</div>' + models.map((m) =>
+        `<button type="button" class="btn small" data-quick-model="${esc(m)}">${esc(m)}</button>`).join('')
+      : '<div class="hint">上游返回了空清单，请确认该密钥有模型权限</div>';
+    toast(`拉取成功：${models.length} 个模型`);
+  } catch (err) {
+    toast(err.message, 'bad');
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+function saveQuickAdd() {
+  const f = $('quick-form');
+  clearFieldErrors(f);
+  try {
+    const channel = quickDraft();
+    if (!/^https?:\/\//i.test(channel.base_url)) {
+      throw new FieldError(f.elements.namedItem('base_url'), '接口地址必须以 http:// 或 https:// 开头');
+    }
+    if (state.config.channels.some((c) => c.name === channel.name)) {
+      throw new FieldError(f.elements.namedItem('name'), '渠道名称与已有渠道重复：' + channel.name);
+    }
+    if (!Object.keys(channel.models).length) {
+      throw new FieldError(f.elements.namedItem('models'), '至少填一个模型名');
+    }
+    const emptyModel = Object.entries(channel.models).find(([, v]) => !v);
+    if (emptyModel) {
+      throw new FieldError(f.elements.namedItem('models'),
+        `模型「${emptyModel[0]}=」缺少上游模型名：等号后面要填模型 id`);
+    }
+    state.config.channels.push(channel);
+    appendChannelToRoutes(channel);
+    closeModal(true);
+    markDirty();
+    renderAll();
+  } catch (err) {
+    toast(err.message, 'bad');
+    if (err.fieldEl) showFieldError(err.fieldEl, err.message);
+  }
 }
 
 // ---- 校验错误内联定位 ----
@@ -6922,7 +7103,11 @@ function saveChannelEditor() {
       packs[model] = { tokens, period: 'total', ...(expires ? { expires } : {}) };
     });
     const provider = val('provider');
-    if (!provider) throw new FieldError(f.elements.namedItem('provider'), '必须选择厂家：渠道对应厂家，没有厂家就没有渠道');
+    // 厂家可留空：provider 与 mode 都为空即自定义渠道（快速添加落地的
+    // 就是这种）；一旦选了厂家，模式必须真实存在（服务端同样校验）。
+    if (provider && !val('mode')) {
+      throw new FieldError(f.elements.namedItem('mode'), '已选厂家就要选计费模式；不想绑厂家把厂家改回「请选择厂家」');
+    }
     // Channel-bound management credentials (channel = account): typed values
     // land on the channel's own creds; untouched fields round-trip the stored
     // masked/env value ("***" or env:REF) so the backend inherits instead of
@@ -7105,6 +7290,7 @@ function bindEvents() {
     (key, dir) => { state.sort.compare = { key, dir }; renderCompare(); });
 
   $('btn-add-channel').onclick = () => openChannelEditor(-1);
+  $('btn-quick-add').onclick = openQuickAdd;
   const applyChannelFilter = debounce((value) => {
     state.channelFilter = value;
     renderChannels();
