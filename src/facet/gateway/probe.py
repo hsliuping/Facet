@@ -482,10 +482,17 @@ def pick_probe_model(models, prefer_free: bool = False) -> str:
     return ids[0] if ids else ""
 
 
-def probe_models(raw, timeout: float = DEFAULT_TIMEOUT) -> dict:
+def probe_models(raw, timeout: float = DEFAULT_TIMEOUT, attempts: int = 1) -> dict:
     """Fetch one channel's upstream model catalog (GET .../models).
 
     Read-only: sends no completion, touches no cooldown/usage/audit state.
+
+    attempts > 1 retries transient transport errors only (handshake timeouts,
+    connection resets). A Docker VM NAT path can drop random TLS handshakes
+    (observed: dashscope inside Docker Desktop loses ~40-50% of handshakes
+    while the host path is clean), so a probe retry is cheaper than surfacing
+    "无法连接" for a channel that is actually reachable. HTTP errors (401/404)
+    are definitive answers and never retried.
     """
     fallback_name = str(raw.get("name") or "") if isinstance(raw, dict) else ""
     try:
@@ -509,28 +516,31 @@ def probe_models(raw, timeout: float = DEFAULT_TIMEOUT) -> dict:
         headers["anthropic-version"] = "2023-06-01"
     apply_upstream_headers(headers, url, api_key=channel["api_key"] or "")
 
-    started = time.monotonic()
-    try:
-        req = Request(url, headers=headers, method="GET")
-        with open_with_proxy(req, timeout, channel.get("proxy") or "") as resp:
-            models = parse_model_list(json.loads(resp.read(2_000_000)))
-            return {"ok": True, "name": name, "endpoint": url, "path": path,
-                    "http_status": resp.status,
+    last: dict = {}
+    for _ in range(max(1, attempts)):
+        started = time.monotonic()
+        try:
+            req = Request(url, headers=headers, method="GET")
+            with open_with_proxy(req, timeout, channel.get("proxy") or "") as resp:
+                models = parse_model_list(json.loads(resp.read(2_000_000)))
+                return {"ok": True, "name": name, "endpoint": url, "path": path,
+                        "http_status": resp.status,
+                        "latency_ms": round((time.monotonic() - started) * 1000),
+                        "models": models, "count": len(models)}
+        except HTTPError as exc:
+            text = _error_excerpt(exc.read(4096))
+            return {"ok": False, "name": name, "endpoint": url, "path": path,
+                    "http_status": exc.code,
                     "latency_ms": round((time.monotonic() - started) * 1000),
-                    "models": models, "count": len(models)}
-    except HTTPError as exc:
-        text = _error_excerpt(exc.read(4096))
-        return {"ok": False, "name": name, "endpoint": url, "path": path,
-                "http_status": exc.code,
-                "latency_ms": round((time.monotonic() - started) * 1000),
-                "error": text, "hint": hint_for(exc.code)}
-    except (URLError, TimeoutError, OSError) as exc:
-        return {"ok": False, "name": name, "endpoint": url, "path": path,
-                "latency_ms": round((time.monotonic() - started) * 1000),
-                "error": str(exc)[:200],
-                "hint": "无法连接或超时，检查 base_url、网络与代理"}
-    except Exception as exc:  # keep the console alive on unexpected upstream shapes
-        return {"ok": False, "name": name, "endpoint": url, "path": path,
-                "latency_ms": round((time.monotonic() - started) * 1000),
-                "error": repr(exc)[:200],
-                "hint": "上游响应不是可解析的模型清单"}
+                    "error": text, "hint": hint_for(exc.code)}
+        except (URLError, TimeoutError, OSError) as exc:
+            last = {"ok": False, "name": name, "endpoint": url, "path": path,
+                    "latency_ms": round((time.monotonic() - started) * 1000),
+                    "error": str(exc)[:200],
+                    "hint": "无法连接或超时，检查 base_url、网络与代理"}
+        except Exception as exc:  # keep the console alive on unexpected upstream shapes
+            return {"ok": False, "name": name, "endpoint": url, "path": path,
+                    "latency_ms": round((time.monotonic() - started) * 1000),
+                    "error": repr(exc)[:200],
+                    "hint": "上游响应不是可解析的模型清单"}
+    return last
