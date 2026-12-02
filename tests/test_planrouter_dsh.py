@@ -444,8 +444,13 @@ class BundleRootTest(unittest.TestCase):
         return venv, module
 
     def _find(self, venv, module, platform):
+        # Python 3.13 的 shutil.which 在 sys.platform 被模拟成 win32 时会走
+        # 引用 nt 模块的分支，非 Windows 宿主上没有 nt 直接 AttributeError；
+        # 一并 mock 掉 which，用例与宿主平台彻底解耦（被测逻辑里 which 只是
+        # bundle 之后的兜底，mock 为空不影响断言）。
         with mock.patch.object(dsh, "__file__", str(module)), \
-                mock.patch.object(sys, "platform", platform):
+                mock.patch.object(sys, "platform", platform), \
+                mock.patch.object(dsh.shutil, "which", return_value=""):
             root = dsh._bundle_root()
             cli = dsh.find_cli()
             node = dsh._node()
