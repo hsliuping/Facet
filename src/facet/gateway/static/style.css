@@ -792,6 +792,7 @@ select.auto-model { background: var(--bg); color: var(--text); border: 1px solid
 }
 .msg-item.unread { border-color: var(--accent); }
 .msg-head { display: flex; align-items: center; gap: 10px; }
+.msg-head .msg-time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 .msg-head .tag { margin-left: auto; }
 .msg-head .tag.withdrawn { margin-left: 0; background: rgba(220, 38, 38, .15); color: #f87171; border-color: rgba(220, 38, 38, .4); }
 .msg-body { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }

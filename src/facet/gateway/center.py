@@ -30,6 +30,7 @@ import json
 import os
 import platform
 import random
+import sys
 import threading
 import time
 import urllib.error
@@ -41,9 +42,44 @@ from . import ed25519
 
 __all__ = [
     "CenterClient", "default_settings", "normalize_settings",
-    "channel_fingerprint", "diff_registry", "vendor_template",
+    "channel_fingerprint", "deployment_kind", "diff_registry",
+    "vendor_template", "update_guidance",
     "phase_fraction", "semver_newer", "selftest",
 ]
+
+
+def deployment_kind() -> str:
+    """当前部署形态：docker / windows / macos / linux。
+
+    决定升级通知的操作指引（T2.6）：四种形态的升级方式完全不同，
+    一律提示"下载安装包"会把 Docker 用户引到错误的操作上。
+    """
+    try:
+        if Path("/.dockerenv").exists():
+            return "docker"
+    except OSError:
+        pass
+    if sys.platform == "win32":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def update_guidance(kind: str, latest: str) -> tuple[str, str]:
+    """按部署形态生成升级指引，返回 (提示文案, 主按钮标签)。"""
+    if kind == "docker":
+        return (f"当前为 Docker 部署：运行 `docker pull hsliup/facet:{latest}` "
+                "后重建容器即可升级（数据卷 ./data 保留，配置不用改）。",
+                "查看发布页")
+    if kind == "windows":
+        return ("当前为 Windows 安装版：点击下方按钮下载安装包覆盖升级"
+                "（配置与数据保留）。", "下载安装包")
+    if kind == "macos":
+        return ("当前为 macOS：终端重跑 `tools/macos/install.sh` 即可原地升级"
+                "（node 与 DSH 捆绑会一并补齐）。", "查看发布页")
+    return (f"当前为 Linux：运行 `pip install -U facet-models=={latest}` 后重启服务"
+            "（源码部署则 git pull 后重装）。", "查看发布页")
 
 DEFAULT_URL = "https://center.skillgo.cn"
 # T0.1 登记的项目公钥（Ed25519 SPKI DER base64）；自建中心换成自己的即可。
@@ -766,17 +802,22 @@ class CenterClient:
         latest = str(payload.get("version") or "")
         if not latest or not semver_newer(self.version, latest):
             return
+        kind = deployment_kind()
+        hint, action_label = update_guidance(kind, latest)
         installer = payload.get("installer") if isinstance(payload.get("installer"), dict) else None
+        notes = str(payload.get("notes") or "新版本可用")
         item = {
             "id": f"update:{latest}",
             "kind": "update", "vendor": "", "channel": None,
             "title": f"Facet {latest} 已发布（当前 {self.version}）",
-            "summary": str(payload.get("notes") or "新版本可用"),
+            "summary": f"{notes}\n{hint}" if hint else notes,
             "payload": payload,
+            "deploy_kind": kind,
+            "published_at": str(payload.get("published_at") or ""),
             "created_at": _now_iso(),
             "unread": True,
             "actionable": True,
-            "action": {"label": "查看发布页",
+            "action": {"label": action_label,
                        "url": str(payload.get("url")
                                   or (installer or {}).get("url") or "")},
         }

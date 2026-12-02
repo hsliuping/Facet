@@ -3347,6 +3347,16 @@ async function loadMessages() {
   renderMessagesSettings(data);
 }
 
+function msgTime(iso) {
+  // 消息时间戳：优先发布时间（中心下发），退回本地落库时间；显示为本地时间
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return String(iso).slice(0, 19).replace('T', ' ');
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
+    + `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 function renderMessages() {
   const box = $('messages-list');
   if (!box) return;
@@ -3375,6 +3385,7 @@ function renderMessages() {
       <div class="msg-item ${item.unread ? 'unread' : ''}">
         <div class="msg-head">
           <b>${esc(MESSAGE_KINDS[item.kind] || item.kind)}</b>
+          <span class="msg-time" title="发布时间">${msgTime(item.published_at || item.created_at)}</span>
           <span class="tag ${item.unread ? 'active' : ''}">${item.unread ? '未读' : '已读'}</span>
           ${item.withdrawn ? '<span class="tag withdrawn" title="' + esc(item.withdrawn_reason || '') + '">已撤回</span>' : ''}
         </div>
@@ -3385,7 +3396,9 @@ function renderMessages() {
           ${item.kind === 'channel_update' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
           ${item.kind === 'channel_new' || item.kind === 'free_policy_changed' ? '<button class="btn small" data-msg-action="goto-channels" data-msg-id="' + esc(item.id) + '">查看渠道</button>' : ''}
           ${item.kind === 'offline' ? '<button class="btn small" data-msg-action="apply" data-msg-id="' + esc(item.id) + '">标记已读</button>' : ''}
-          ${item.kind === 'update' ? '<button class="btn small" data-msg-action="download" data-msg-id="' + esc(item.id) + '">下载安装包</button>' : ''}
+          ${item.kind === 'update' ? (item.deploy_kind === 'windows'
+            ? '<button class="btn small" data-msg-action="download" data-msg-id="' + esc(item.id) + '">下载安装包</button>'
+            : '<button class="btn small" data-msg-action="open-release" data-msg-id="' + esc(item.id) + '" data-url="' + esc((item.action && item.action.url) || '') + '">查看发布页</button>') : ''}
           <button class="btn small ghost" data-msg-action="dismiss" data-msg-id="' + esc(item.id) + '">忽略</button>
         </div>` : ''}
       </div>`).join('');
@@ -3409,6 +3422,10 @@ function renderMessages() {
               window.open(result.url, '_blank');
               toast('签名已验，开始下载');
             }
+          } else if (action === 'open-release') {
+            const url = btn.dataset.url;
+            if (url) window.open(url, '_blank');
+            else toast('发布页地址未知', 'bad');
           } else if (action === 'dismiss') {
             await api('/api/messages/dismiss', { method: 'POST', body: { id } });
             toast('已忽略');
