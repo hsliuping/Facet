@@ -81,20 +81,35 @@ jobs:
         with:
           name: windows-installer
           path: dist/windows
+      - name: sign installer
+        # 安装包与账本用同一把 Ed25519 私钥签名：客户端「下载安装包」
+        # 会先验 sig_url（设计 5.4），没有 .sig 会被拒绝下载。
+        env:
+          LEDGER_SIGNING_KEY: ${{ secrets.LEDGER_SIGNING_KEY }}
+        run: |
+          exe="$(basename "$(ls dist/windows/Facet-Setup-*.exe | head -n1)")"
+          python tools/ledger/sign.py --data-dir dist/windows --files "$exe"
+          ls -l dist/windows
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v${{ steps.ver.outputs.version }}" \
-            --title "Facet ${{ steps.ver.outputs.version }}" \
-            --generate-notes \
-            --notes-file docs/release-${{ steps.ver.outputs.version }}.md 2>/dev/null || \
-          gh release create "v${{ steps.ver.outputs.version }}" \
-            --title "Facet ${{ steps.ver.outputs.version }}" \
-            --generate-notes
-          gh release upload "v${{ steps.ver.outputs.version }}" \
+          tag="v${{ steps.ver.outputs.version }}"
+          # 幂等：Release 已存在（重跑/补传场景）直接追加产物，不重复建。
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" \
+              --title "Facet ${{ steps.ver.outputs.version }}" \
+              --generate-notes \
+              --notes-file docs/release-${{ steps.ver.outputs.version }}.md 2>/dev/null || \
+            gh release create "$tag" \
+              --title "Facet ${{ steps.ver.outputs.version }}" \
+              --generate-notes
+          fi
+          gh release upload "$tag" \
             render/registry.json render/registry.json.sig \
             render/intel.json render/intel.json.sig \
             render/intel.xml \
             dist/facet_models-*.whl \
-            dist/windows/Facet-Setup-*.exe
+            dist/windows/Facet-Setup-*.exe \
+            dist/windows/Facet-Setup-*.exe.sig \
+            --clobber

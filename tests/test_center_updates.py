@@ -80,3 +80,21 @@ def test_windows_item_keeps_installer_download(monkeypatch):
     assert item["action"]["label"] == "下载安装包"
     assert item["action"]["url"] == "https://github.com/hsliuping/Facet/releases/tag/v1.1.2"
     assert "安装包" in item["summary"]
+
+
+def test_newer_version_replaces_stale_update_item(monkeypatch):
+    """连续发版：新版本通知替换旧版本通知，其他类型消息不受影响。"""
+    client = _client()
+    client._state = {"pending": [
+        {"id": "update:1.1.2", "kind": "update", "unread": True},
+        {"id": "vendor:foo", "kind": "vendor_new", "unread": True},
+    ]}
+    monkeypatch.setattr(center, "deployment_kind", lambda: "windows")
+    monkeypatch.setattr(client, "_http_get",
+                        lambda url: (200, _releases("1.1.3"), ""))
+    summary = {"updates": None, "errors": []}
+    client._check_updates("https://center.test", {}, summary)
+    ids = [i["id"] for i in client._state["pending"]]
+    assert "update:1.1.3" in ids
+    assert "update:1.1.2" not in ids
+    assert "vendor:foo" in ids

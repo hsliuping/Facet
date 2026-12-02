@@ -59,9 +59,12 @@ def main(argv: list[str] | None = None) -> int:
 
     parser = argparse.ArgumentParser(description="对账本渲染产物做 Ed25519 签名")
     parser.add_argument("--data-dir", default="render", help="render 产物目录")
+    parser.add_argument("--files", default="",
+                        help="要签名的文件名（逗号分隔，相对 --data-dir）；默认签账本产物")
     parser.add_argument("--key", default=os.environ.get("LEDGER_SIGNING_KEY", ""),
                         help="私钥（base64 PKCS8 DER），默认读环境变量 LEDGER_SIGNING_KEY")
     args = parser.parse_args(argv)
+    names = [n.strip() for n in args.files.split(",") if n.strip()] or SIGNED_FILES
 
     if not args.key:
         print("缺少私钥：设置环境变量 LEDGER_SIGNING_KEY 或 --key 参数", file=sys.stderr)
@@ -74,7 +77,7 @@ def main(argv: list[str] | None = None) -> int:
         print("私钥加载失败：%s" % e, file=sys.stderr)
         return 1
 
-    for name in SIGNED_FILES:
+    for name in names:
         path = data_dir / name
         if not path.is_file():
             print("缺少 %s，跳过签名" % path, file=sys.stderr)

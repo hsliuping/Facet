@@ -823,7 +823,11 @@ class CenterClient:
         }
         if item["id"] in {i["id"] for i in self._state["pending"]}:
             return
-        self._state["pending"].insert(0, item)
+        # 连续多版本发布时只保留最新一条升级提醒，旧版本提醒直接清掉，
+        # 避免用户要逐条「忽略」。
+        pending = [i for i in self._state["pending"] if i.get("kind") != "update"]
+        pending.insert(0, item)
+        self._state["pending"] = pending
         self._save_state()
         summary["updates"] = latest
 
