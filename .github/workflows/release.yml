@@ -10,14 +10,42 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "要发布的版本号（如 1.1.0），留空则用当天日期"
+        description: "要发布的版本号（如 1.1.2），留空则取 pyproject 版本"
         required: false
 
 permissions:
   contents: write
 
 jobs:
+  installer:
+    # Windows 安装包在 CI 构建（windows-latest）：build_windows.py 自带
+    # embedded Python / Inno Setup / node+DSH 的下载逻辑，runner 零配置可跑。
+    # 产物作为 artifact 交给发布 job，随 GitHub Release 一起上传。
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: resolve version
+        id: ver
+        shell: bash
+        run: |
+          v="${{ github.event.client_payload.version }}"
+          [ -z "$v" ] && v="${{ github.event.inputs.version }}"
+          [ -z "$v" ] && v="$(grep -E '^version\s*=\s*"[^"]+"' pyproject.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: build installer
+        run: python tools/build_windows.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/windows/Facet-Setup-*.exe
+          if-no-files-found: error
+          retention-days: 7
+
   render-sign-publish:
+    needs: installer
     # 情报账本发布流水线（dev-plan T1.3）：渲染 -> 签名 -> GitHub Release。
     # 私钥只在 CI（LEDGER_SIGNING_KEY），中心服务侧 center/pull.py 拉取后
     # 用内嵌公钥验签，任何一个字节被篡改即拒绝上线。
@@ -32,7 +60,7 @@ jobs:
         run: |
           v="${{ github.event.client_payload.version }}"
           [ -z "$v" ] && v="${{ github.event.inputs.version }}"
-          [ -z "$v" ] && v="$(date -u +%Y.%m.%d)"
+          [ -z "$v" ] && v="$(grep -E '^version\s*=\s*"[^"]+"' pyproject.toml | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')"
           echo "version=$v" >> "$GITHUB_OUTPUT"
       - name: install deps
         run: |
@@ -48,6 +76,11 @@ jobs:
         run: |
           python -m pip install build
           python -m build --wheel --outdir dist
+      - name: fetch installer artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: dist/windows
       - name: publish release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -63,6 +96,5 @@ jobs:
             render/registry.json render/registry.json.sig \
             render/intel.json render/intel.json.sig \
             render/intel.xml \
-            dist/facet_models-*.whl
-          # Windows 安装包只能在 Windows 构建机产出（tools/build_windows.py），
-          # 验证通过后手动 gh release upload 补传，不在 CI 里构建。
+            dist/facet_models-*.whl \
+            dist/windows/Facet-Setup-*.exe
