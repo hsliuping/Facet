@@ -32,6 +32,8 @@ jobs:
           curl -sS --retry 15 --retry-delay 2 --retry-connrefused http://127.0.0.1:8787/health -o "$RUNNER_TEMP/health.json"
           python3 -c "import json; d=json.load(open('$RUNNER_TEMP/health.json')); print('health:', d.get('status')); assert d.get('status') in ('ok', 'all_channels_cooling'), d"
           launchctl list | grep -q com.facet.gateway
+          "$HOME/.facet/venv/node/node" -v
+          "$HOME/.facet/venv/bin/python" -c "from facet.gateway import dsh; c=dsh.find_cli(); print('dsh:', c['version']); assert c['bin'] and c['version'], c"
 
       - name: 卸载（--purge 连 ~/.facet 一起删）
         run: bash tools/macos/uninstall.sh --purge
@@ -51,6 +53,9 @@ jobs:
           python3 -c "import json; d=json.load(open('$RUNNER_TEMP/health.json')); print('health:', d.get('status')); assert d.get('status') in ('ok', 'all_channels_cooling'), d"
           test -x "$RUNNER_TEMP/facet-bare/python/bin/python3"
           "$RUNNER_TEMP/facet-bare/python/bin/python3" --version
+          test -x "$RUNNER_TEMP/facet-bare/venv/node/node"
+          "$RUNNER_TEMP/facet-bare/venv/node/node" -v
+          "$RUNNER_TEMP/facet-bare/venv/bin/python" -c "from facet.gateway import dsh; c=dsh.find_cli(); print('dsh:', c['version']); assert c['bin'] and c['version'], c"
 
       - name: 卸载（兜底安装）
         run: FACET_HOME="$RUNNER_TEMP/facet-bare" bash tools/macos/uninstall.sh --purge

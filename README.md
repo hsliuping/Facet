@@ -80,6 +80,8 @@ tools/macos/install.sh            # venv 装到 ~/.facet，注册开机自启 + 
 - 装完自动做健康检查并打印控制台地址；服务崩溃后 launchd 自动拉起。
 - **无需自备 Python**：缺失或版本过旧时自动安装（Homebrew → 独立 CPython 兜底，
   铺到 `~/.facet/python`，不碰系统环境）。
+- **自带 DSH 捆绑**：控制台「启动 DSH」开箱即用；网络不佳失败时只警告不阻塞安装，
+  重跑脚本可补装，`FACET_SKIP_DSH=1` 可显式跳过。
 - 配置与日志在 `~/.facet/`（`data/router.json`、`logs/gateway.err.log`）。
 - 自定义：`FACET_HOME`/`FACET_PORT`/`FACET_HOST` 环境变量，或 `install.sh <路径|git URL>` 换安装源。
 - 卸载：`tools/macos/uninstall.sh`（数据保留；`--purge` 连 `~/.facet` 一起删）。

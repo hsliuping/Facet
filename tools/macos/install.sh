@@ -10,6 +10,8 @@
 # 布局：
 #   $FACET_HOME/python  独立 CPython（系统 Python 过旧时自动铺设）
 #   $FACET_HOME/venv    独立虚拟环境（不污染用户 site-packages）
+#   $FACET_HOME/venv/node、node_modules、dsh
+#                       DSH 捆绑（控制台「启动 DSH」开箱即用，见 install_dsh）
 #   $FACET_HOME/data    router.json / keys.json 等状态文件
 #   $FACET_HOME/logs    launchd 收集的网关日志
 #   ~/Library/LaunchAgents/com.facet.gateway.plist
@@ -160,6 +162,72 @@ fi
 "$VENV/bin/pip" install --quiet --force-reinstall "$SRC"
 "$VENV/bin/facet" --help >/dev/null 2>&1 || err "facet 命令不可用，安装失败"
 install_guide_docs
+
+# 2.5 DSH 捆绑：控制台「启动 DSH」需要 node + @deepseek-ai/dsh。Windows 安装器
+# （build_windows.py 的 prepare_dsh）与 Docker 镜像都自带这两样，macOS 在这里
+# 补齐。版本与 tools/build_windows.py 的 DSH_VERSION/NODE_VERSION 保持一致，
+# 两处改动需同步。
+DSH_VERSION=0.2.2-rc.1
+NODE_VERSION=24.22.3
+
+install_dsh() {
+  # 捆绑布局（dsh.py 的 _bundle_root 沿 site-packages 向上走到 venv 即命中）：
+  #   $VENV/node/node                          可执行 node（Windows 对应 node/node.exe）
+  #   $VENV/node_modules/@deepseek-ai/dsh/     npm 非全局安装（--prefix $VENV）
+  #   $VENV/dsh                                sh shim（find_cli 的发现锚点，也可直接调用）
+  # 用户机器上下载，网络风险比 Windows 构建期高：失败只警告不阻塞网关安装，
+  # 控制台「启动 DSH」自然提示缺 CLI，重跑本脚本可补装；FACET_SKIP_DSH=1 显式跳过。
+  [ "${FACET_SKIP_DSH:-}" = "1" ] && { log "FACET_SKIP_DSH=1，跳过 DSH 捆绑"; return 0; }
+  # 幂等：版本都对得上就跳过（对齐 build_windows 的 _node_version_ok 语义）
+  if [ -x "$VENV/node/node" ] \
+     && [ "$("$VENV/node/node" -v 2>/dev/null)" = "v$NODE_VERSION" ] \
+     && [ "$("$VENV/bin/python" -c 'import json,sys;print(json.load(open(sys.argv[1]))["version"])' \
+            "$VENV/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null)" = "$DSH_VERSION" ]; then
+    log "DSH 捆绑已就绪（node $NODE_VERSION + @deepseek-ai/dsh $DSH_VERSION），跳过"
+    return 0
+  fi
+  local arch file tarball extract dist
+  case "$(uname -m)" in
+    x86_64)        arch="x64" ;;
+    arm64|aarch64) arch="arm64" ;;
+    *) log "警告：暂不支持的 CPU 架构 $(uname -m)，跳过 DSH 捆绑"; return 0 ;;
+  esac
+  file="node-v$NODE_VERSION-darwin-$arch.tar.gz"
+  tarball="$(mktemp "${TMPDIR:-/tmp}/facet-node.XXXXXX")"
+  extract="$(mktemp -d "${TMPDIR:-/tmp}/facet-node-x.XXXXXX")"
+  local got=1
+  for url in \
+    "https://registry.npmmirror.com/-/binary/node/v$NODE_VERSION/$file" \
+    "https://nodejs.org/dist/v$NODE_VERSION/$file"; do
+    log "下载捆绑 node：$url"
+    if download "$url" "$tarball" 2>/dev/null && tar -xzf "$tarball" -C "$extract"; then
+      got=0
+      break
+    fi
+  done
+  rm -f "$tarball"
+  if [ "$got" = "0" ]; then
+    dist="$extract/node-v$NODE_VERSION-darwin-$arch"
+    log "安装 @deepseek-ai/dsh $DSH_VERSION 到 venv"
+    if PATH="$dist/bin:$PATH" npm install --prefix "$VENV" "@deepseek-ai/dsh@$DSH_VERSION" \
+       || PATH="$dist/bin:$PATH" npm install --prefix "$VENV" \
+          --registry=https://registry.npmjs.org "@deepseek-ai/dsh@$DSH_VERSION"; then
+      rm -rf "$VENV/node"
+      mkdir -p "$VENV/node"
+      cp "$dist/bin/node" "$VENV/node/node"
+      chmod +x "$VENV/node/node"
+      printf '#!/bin/sh\nexec "$(dirname "$0")/node/node" "$(dirname "$0")/node_modules/@deepseek-ai/dsh/lib/bin.js" "$@"\n' > "$VENV/dsh"
+      chmod +x "$VENV/dsh"
+      rm -rf "$extract"
+      log "DSH 捆绑完成：node $NODE_VERSION + @deepseek-ai/dsh $DSH_VERSION"
+      return 0
+    fi
+  fi
+  rm -rf "$extract"
+  log "警告：DSH 捆绑失败（网络不通？），继续安装网关；控制台「启动 DSH」将提示缺 CLI，重跑本脚本可补装"
+}
+
+install_dsh
 
 # 3. 渲染并装载 launchd（重装先卸旧）
 log "注册 launchd 服务 ${LABEL}（端口 ${FACET_PORT}，开机自启 + 崩溃重启）"

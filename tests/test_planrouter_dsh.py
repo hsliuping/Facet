@@ -2,6 +2,7 @@
 
 import json
 import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -407,6 +408,72 @@ class DshUrlTest(unittest.TestCase):
         reason = dsh._failure_reason(entry, 1)
         self.assertIn("端口 3080", reason)
         self.assertEqual(dsh.PORT_IN_USE.search(reason).group(1), "3080")
+
+
+class BundleRootTest(unittest.TestCase):
+    """install.sh 的 venv 内捆绑布局：macOS 装到 venv/node + venv/node_modules。
+
+    Windows 安装器布局（node/node.exe）走同一条 _bundle_root 路径，平台差异
+    只是二进制文件名；容器/Linux 的 /usr/local/bin/dsh 不在模块路径上游，
+    不会被这条查找误命中。
+    """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.home = Path(self.tmp.name)
+
+    def _venv(self, node_name):
+        venv = self.home / "venv"
+        (venv / "node").mkdir(parents=True)
+        (venv / "node" / node_name).write_bytes(b"")
+        pkg = venv / "node_modules" / "@deepseek-ai" / "dsh" / "lib"
+        pkg.mkdir(parents=True)
+        (pkg / "bin.js").write_bytes(b"")
+        (pkg.parent / "package.json").write_text(
+            json.dumps({"name": "@deepseek-ai/dsh", "version": "0.2.2-rc.1"}),
+            encoding="utf-8")
+        (venv / "dsh").write_text("#!/bin/sh\n", encoding="utf-8")
+        module = (venv / "lib" / "python3.12" / "site-packages"
+                  / "facet" / "gateway" / "dsh.py")
+        module.parent.mkdir(parents=True)
+        module.write_bytes(b"")
+        return venv, module
+
+    def _find(self, venv, module, platform):
+        with mock.patch.object(dsh, "__file__", str(module)), \
+                mock.patch.object(sys, "platform", platform):
+            root = dsh._bundle_root()
+            cli = dsh.find_cli()
+            node = dsh._node()
+        return root, cli, node
+
+    def test_darwin_venv_bundle_is_discovered(self):
+        venv, module = self._venv("node")
+        root, cli, node = self._find(venv, module, "darwin")
+        self.assertEqual(root, venv)
+        self.assertEqual(node, str(venv / "node" / "node"))
+        self.assertEqual(Path(cli["path"]), venv / "dsh")
+        self.assertEqual(Path(cli["bin"]),
+                         venv / "node_modules" / "@deepseek-ai" / "dsh"
+                         / "lib" / "bin.js")
+        self.assertEqual(cli["version"], "0.2.2-rc.1")
+
+    def test_windows_bundle_still_uses_node_exe(self):
+        venv, module = self._venv("node.exe")
+        root, cli, node = self._find(venv, module, "win32")
+        self.assertEqual(root, venv)
+        self.assertEqual(node, str(venv / "node" / "node.exe"))
+        self.assertEqual(cli["version"], "0.2.2-rc.1")
+
+    def test_windows_ignores_a_posix_style_node_binary(self):
+        venv, module = self._venv("node")
+        root, cli, node = self._find(venv, module, "win32")
+        self.assertIsNone(root)
+        # 本机若有全局 dsh/node（PATH、APPDATA、/usr/local），find_cli 会命中
+        # 它们——只要不是来自假 venv 布局，就证明 win32 忽略了无 .exe 的 node。
+        self.assertNotEqual(Path(cli["path"]), venv / "dsh")
+        self.assertNotEqual(node, str(venv / "node" / "node"))
 
 
 if __name__ == "__main__":

@@ -186,6 +186,11 @@ def _package_bin(shim: Path) -> Path | None:
     return None
 
 
+def _bundled_node_name() -> str:
+    """捆绑目录里 node 二进制的文件名：Windows 是 node.exe，其余平台是 node。"""
+    return "node.exe" if sys.platform == "win32" else "node"
+
+
 def _bundle_root() -> Path | None:
     """Windows installer bundle: portable node + @deepseek-ai/dsh inside.
 
@@ -194,10 +199,13 @@ def _bundle_root() -> Path | None:
     npm install is needed on the target machine. This module sits in
     <install>/runtime/Lib/site-packages/facet/gateway/, so one walk up finds
     the bundle root. Containers keep /usr/local/bin/dsh; this lookup never
-    matches there (no node/node.exe under /usr/local).
+    matches there (no node/node.exe under /usr/local). The macOS install
+    script plants the same layout inside the venv (venv/node/node +
+    venv/node_modules/...), which is likewise a parent of this module's
+    site-packages path.
     """
     for parent in Path(__file__).resolve().parents:
-        if ((parent / "node" / "node.exe").is_file()
+        if ((parent / "node" / _bundled_node_name()).is_file()
                 and (parent / "node_modules" / "@deepseek-ai" / "dsh"
                      / "lib" / "bin.js").is_file()):
             return parent
@@ -240,7 +248,7 @@ def find_cli() -> dict:
 def _node() -> str:
     bundle = _bundle_root()
     if bundle:
-        bundled = bundle / "node" / "node.exe"
+        bundled = bundle / "node" / _bundled_node_name()
         if bundled.is_file():
             return str(bundled)
     return shutil.which("node") or ""
