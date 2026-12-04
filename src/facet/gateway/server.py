@@ -7690,6 +7690,43 @@ class App:
         }
 
     # ------------------------------------------------------------- completion
+    def _chat_candidates(self, protocol, decision, body, session,
+                         agent_candidates, needs_vision, blocked):
+        """One candidate-selection pass shared by the direct path and the
+        cross-protocol fallback, so both go through exactly the same
+        capability/quota filters.
+
+        Returns (candidates, skips); skips keys: catalog/quota/budget/vision.
+        """
+        candidates, _ = self.store.pick(
+            protocol, decision.hint, decision.exposed, session,
+            decision=decision, blocked=blocked,
+            agent_candidates=agent_candidates,
+        )
+        candidates = [(channel, wire) for channel, wire in candidates
+                      if channel.name not in blocked]
+        # Multimodal requests only go to channels that can take them. A
+        # channel with `vision_model` gets its wire re-pointed before the
+        # capability filters run, so every filter sees the final model;
+        # exact requests keep the client's model and are only filtered.
+        if needs_vision and decision.mode != "exact":
+            candidates = [(channel, vision_wire(channel, wire))
+                          for channel, wire in candidates]
+        candidates, catalog_skipped = self._apply_catalog_filter(candidates, decision)
+        candidates, dead_skipped = self._apply_dead_filter(candidates)
+        candidates, quota_skipped = self._apply_free_quota_filter(candidates, decision)
+        candidates, budget_skipped = self._apply_paid_budget_filter(candidates)
+        vision_skipped: list = []
+        if needs_vision:
+            candidates, vision_skipped = self._apply_vision_filter(candidates)
+        catalog_skipped = list(catalog_skipped) + dead_skipped
+        return candidates, {
+            "catalog": catalog_skipped,
+            "quota": quota_skipped,
+            "budget": budget_skipped,
+            "vision": vision_skipped,
+        }
+
     def _completion(self, h: BaseHTTPRequestHandler, protocol: str, raw: bytes,
                     responses: bool = False, legacy: bool = False) -> None:
         try:
@@ -7739,48 +7776,77 @@ class App:
             "sticky": bool(session),
             "rid": _rid(),
         }
+        # 跨协议回退（Defaults.cross_protocol_fallback，默认开）：本协议选
+        # 不出可用渠道时，改用另一协议的同名路由链再选一次；协议转换在渠道
+        # 边界由 _forward 现场完成（convert.py）。Claude Code 这类只讲
+        # anthropic 协议的工具由此能调度 openai 渠道池，反向同理。
+        alt_protocol = ANTHROPIC if protocol == OPENAI else OPENAI
+        cross_protocol = ""
+        cross_note = ""
+
         if decision.mode == "rejected":
-            self.log_request(**log_base, status="rejected", http_status=400, attempt=0)
-            _json(h, 400, {
-                "error": {
-                    "message": "unknown model; internal scheduling is disabled",
-                    "model": model,
-                    "hint": "use a branded model name or add the model to a channel's models mapping",
-                },
-                "models": [item["id"] for item in self.model_list()["data"]],
-            }, audit)
-            return
+            # 名字在本协议的启用渠道里没有映射；另一协议的渠道可能认识它
+            #（Claude Code 报 claude-* 名字、openai 聚合渠道映射了同一名字
+            # 是常见场景）。仍不认识才如实 400。
+            if self.config.defaults.cross_protocol_fallback:
+                alt_decision = resolve_model(
+                    self.config, alt_protocol, model, h.headers.get("X-Route"), blocked,
+                )
+                if alt_decision.mode != "rejected":
+                    decision = alt_decision
+                    cross_protocol = alt_protocol
+            if decision.mode == "rejected":
+                self.log_request(**log_base, status="rejected", http_status=400, attempt=0)
+                _json(h, 400, {
+                    "error": {
+                        "message": "unknown model; internal scheduling is disabled",
+                        "model": model,
+                        "hint": "use a branded model name or add the model to a channel's models mapping",
+                    },
+                    "models": [item["id"] for item in self.model_list()["data"]],
+                }, audit)
+                return
 
         if decision.mode == "agent":
             agent_candidates = self._agent_candidates()
         else:
             agent_candidates = None
-        candidates, _ = self.store.pick(
-            protocol, decision.hint, decision.exposed, session,
-            decision=decision, blocked=blocked,
-            agent_candidates=agent_candidates,
-        )
-        candidates = [(channel, wire) for channel, wire in candidates
-                      if channel.name not in blocked]
-        # Multimodal requests only go to channels that can take them. A
-        # channel with `vision_model` gets its wire re-pointed before the
-        # capability filters run, so every filter sees the final model;
-        # exact requests keep the client's model and are only filtered.
         needs_vision = body_has_vision(body)
         if needs_vision:
             audit["X-Routed-Vision"] = "1"
             log_base["vision"] = True
-            if decision.mode != "exact":
-                candidates = [(channel, vision_wire(channel, wire))
-                              for channel, wire in candidates]
-        candidates, catalog_skipped = self._apply_catalog_filter(candidates, decision)
-        candidates, dead_skipped = self._apply_dead_filter(candidates)
-        candidates, quota_skipped = self._apply_free_quota_filter(candidates, decision)
-        candidates, budget_skipped = self._apply_paid_budget_filter(candidates)
-        vision_skipped: list = []
-        if needs_vision:
-            candidates, vision_skipped = self._apply_vision_filter(candidates)
-        catalog_skipped = list(catalog_skipped) + dead_skipped
+        # 回退与直选共用 _chat_candidates：免费额度、付费预算、目录与视觉
+        # 过滤在两条路径上完全一致。
+        pick_protocol = cross_protocol or protocol
+        candidates, skips = self._chat_candidates(
+            pick_protocol, decision, body, session, agent_candidates,
+            needs_vision, blocked)
+        catalog_skipped = skips["catalog"]
+        quota_skipped = skips["quota"]
+        budget_skipped = skips["budget"]
+        vision_skipped = skips["vision"]
+        if not candidates and not cross_protocol \
+                and self.config.defaults.cross_protocol_fallback:
+            cross_note = (f"cross-protocol fallback to {alt_protocol} "
+                          "found no usable channel either")
+            alt_decision = resolve_model(
+                self.config, alt_protocol, model, h.headers.get("X-Route"), blocked,
+            )
+            # exact 请求绝不降级：只有另一协议的渠道也精确映射了同名模型才
+            # 回退；落到另一条链的 auto 模型等于换模型，仍按原样 503。
+            if alt_decision.mode != "rejected" and (
+                    decision.mode != "exact" or alt_decision.mode == "exact"):
+                alt_agents = (self._agent_candidates()
+                              if alt_decision.mode == "agent" else None)
+                candidates, _alt_skips = self._chat_candidates(
+                    alt_protocol, alt_decision, body, session, alt_agents,
+                    needs_vision, blocked)
+                if candidates:
+                    cross_protocol = alt_protocol
+                    cross_note = ""
+        if cross_protocol:
+            log_base["cross_protocol"] = cross_protocol
+            audit["X-Routed-Cross-Protocol"] = cross_protocol
         if decision.mode == "fallback":
             log_base["model_unverified"] = not self.store.catalog_knows(decision.requested)
             if log_base["model_unverified"]:
@@ -7807,8 +7873,13 @@ class App:
             message = "no healthy channel for this route/model"
             if status_map and all(
                     s in ("disabled", "missing") for s in status_map.values()):
-                message = ("no enabled channel for this route — enable a channel in "
-                           "the console or add one that speaks this protocol")
+                if self.config.defaults.cross_protocol_fallback:
+                    message = ("no enabled channel for this route — enable a "
+                               "channel in the console or add one; the gateway "
+                               "converts between openai and anthropic protocols")
+                else:
+                    message = ("no enabled channel for this route — enable a channel in "
+                               "the console or add one that speaks this protocol")
             if quota_skipped:
                 message = ("free quota exhausted for this model — routing stopped "
                            "to avoid per-call billing")
@@ -7827,6 +7898,8 @@ class App:
                 "blocked_channels": blocked,
                 "channel_status": status_map,
             }
+            if cross_note:
+                error["cross_protocol_fallback"] = cross_note
             if catalog_skipped:
                 error["catalog_skipped"] = catalog_skipped
             if quota_skipped:

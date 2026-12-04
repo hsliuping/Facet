@@ -671,6 +671,12 @@ class Defaults:
     # 完才回响应头，挂死判读不出来（只能等满 channel.timeout）；流式首
     # token 秒级到达，聚合回非流式 JSON 返回，客户端无感知。
     nonstream_via_stream: bool = True
+    # 跨协议回退：客户端协议的候选全空时，改用另一协议的同名路由链再选
+    # 一次（anthropic ↔ openai 之间由 convert.py 在渠道边界现场转换）。
+    # Claude Code 这类只讲 anthropic 协议的工具由此能直接调度 openai 渠道
+    # 池；回退与直选共用同一套额度/预算/视觉过滤器。false 恢复严格同协议
+    # 调度。
+    cross_protocol_fallback: bool = True
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
     maintenance_hours: int = 24  # 0 disables the daily self-maintenance sweep
@@ -1021,6 +1027,9 @@ def parse_config(raw: dict) -> Config:
     nonstream_via_stream = d.get("nonstream_via_stream", True)
     if not isinstance(nonstream_via_stream, bool):
         raise ValueError("defaults.nonstream_via_stream 必须是 true 或 false")
+    cross_protocol_fallback = d.get("cross_protocol_fallback", True)
+    if not isinstance(cross_protocol_fallback, bool):
+        raise ValueError("defaults.cross_protocol_fallback 必须是 true 或 false")
     preempt_quota = d.get("preempt_quota", True)
     if not isinstance(preempt_quota, bool):
         raise ValueError("defaults.preempt_quota 必须是 true 或 false")
@@ -1040,6 +1049,7 @@ def parse_config(raw: dict) -> Config:
         stream_idle_timeout=int(d.get("stream_idle_timeout", 60)),
         track_stream_usage=track_stream_usage,
         nonstream_via_stream=nonstream_via_stream,
+        cross_protocol_fallback=cross_protocol_fallback,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
         maintenance_hours=int(d.get("maintenance_hours", 24)),

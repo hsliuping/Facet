@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import time
 import sys
 import tempfile
 import threading
@@ -159,7 +160,15 @@ class AttemptRidTests(GatewayFixture):
         self.start()
         status, _ = self.completion()
         self.assertEqual(status, 200)
-        entry = self.httpd.app.audit.recent()[0]  # type: ignore[union-attr]
+        # 200 在 _forward 内先于审计落盘发出，attempt 记录在 relay 返回后才
+        # 写入；轮询等待落盘，避免客户端先拿到响应的调度竞态。
+        entries = []
+        for _ in range(50):
+            entries = self.httpd.app.audit.recent()  # type: ignore[union-attr]
+            if entries:
+                break
+            time.sleep(0.02)
+        entry = entries[0]
         self.assertTrue(entry.get("rid"))
 
 

@@ -206,6 +206,11 @@ class EndToEndTests(unittest.TestCase):
         # force both channels into a long cooldown through the public state API
         app = self.gateway.app  # type: ignore[attr-defined]
         import time
+        # 关闭跨协议回退，否则冷却的 openai 渠道会让位给 anthropic 链，
+        # 这里就测不到 503 了（回退行为由后面的专用用例覆盖）。
+        raw = json.loads(json.dumps(app.raw))
+        raw["defaults"] = {"cross_protocol_fallback": False}
+        app.apply_config(raw)
         now = time.time()
         for name in ("quota-plan", "backup-plan"):
             app.store.states[name].mark_cooldown(3600, "manual", now)
@@ -237,11 +242,37 @@ class EndToEndTests(unittest.TestCase):
             self.assertEqual(resp.headers.get("X-Failover-Count"), "0")
             self.assertEqual(resp.headers.get("X-Routed-Via"), "backup-plan/model-b")
 
-    def test_disabled_route_reports_channel_status(self):
-        # Seeded templates ship disabled: the 503 must name the channel and
-        # point at the console instead of a bare "no healthy channel".
+    def test_disabled_anthropic_route_falls_back_to_openai(self):
+        # anthropic 链唯一渠道停用后，跨协议回退让 anthropic 入口继续由
+        # openai 链服务（Claude Code 不再因没有 anthropic 渠道而 503）。
         app = self.gateway.app  # type: ignore[attr-defined]
         raw = json.loads(json.dumps(app.raw))
+        for ch in raw["channels"]:
+            if ch["name"] == "messages-plan":
+                ch["enabled"] = False
+        app.apply_config(raw)
+        url = self.url.replace("/v1/chat/completions", "/v1/messages")
+        req = Request(url, data=json.dumps(
+            {"model": "auto", "max_tokens": 8,
+             "messages": [{"role": "user", "content": "hi"}]}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Routed-Cross-Protocol"), "openai")
+            # quota-plan 先吃一次 429，backup-plan 接手
+            self.assertEqual(resp.headers.get("X-Routed-Via"), "backup-plan/model-b")
+            body = json.loads(resp.read())
+        self.assertEqual(body["type"], "message")
+        self.assertEqual(body["role"], "assistant")
+        self.assertEqual(body["content"][0]["text"], "ok")
+        self.assertEqual(body["usage"]["output_tokens"], 12)
+
+    def test_cross_protocol_fallback_disabled_keeps_strict_routing(self):
+        # cross_protocol_fallback: false 恢复严格同协议调度：anthropic 链
+        # 全停用时如实 503，并点名停用的渠道。
+        app = self.gateway.app  # type: ignore[attr-defined]
+        raw = json.loads(json.dumps(app.raw))
+        raw["defaults"] = {"cross_protocol_fallback": False}
         for ch in raw["channels"]:
             if ch["name"] == "messages-plan":
                 ch["enabled"] = False
@@ -257,6 +288,27 @@ class EndToEndTests(unittest.TestCase):
         body = json.loads(ctx.exception.read().decode())
         self.assertIn("no enabled channel", body["error"]["message"])
         self.assertEqual(body["error"]["channel_status"], {"messages-plan": "disabled"})
+
+    def test_exact_model_name_cross_protocol(self):
+        # 客户端报的具体模型名只映射在 openai 渠道上时，anthropic 入口经
+        # 跨协议精确匹配照样服务（被拒 → 换道路径）。
+        app = self.gateway.app  # type: ignore[attr-defined]
+        raw = json.loads(json.dumps(app.raw))
+        for ch in raw["channels"]:
+            if ch["name"] == "backup-plan":
+                ch["models"]["gpt-x"] = "model-b"
+        app.apply_config(raw)
+        url = self.url.replace("/v1/chat/completions", "/v1/messages")
+        req = Request(url, data=json.dumps(
+            {"model": "gpt-x", "max_tokens": 8,
+             "messages": [{"role": "user", "content": "hi"}]}).encode(),
+            headers={"Content-Type": "application/json"})
+        with urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("X-Routed-Cross-Protocol"), "openai")
+            self.assertEqual(resp.headers.get("X-Routed-Via"), "backup-plan/model-b")
+            body = json.loads(resp.read())
+        self.assertEqual(body["content"][0]["text"], "ok")
 
 
 if __name__ == "__main__":

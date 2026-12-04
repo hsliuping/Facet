@@ -147,6 +147,11 @@ class SettingsAndBlockingTests(OpsFixture):
             subscription(-2, ["plan-a"]),
             subscription(20, ["claude"]),
         ])
+        # 关闭跨协议回退：claude 渠道是活的，回退会让请求得到服务；本用例
+        # 验证的是过期订阅的阻断本身，需要如实 503。
+        raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        raw["defaults"] = {"cross_protocol_fallback": False}
+        app.apply_config(raw, persist=False)
         blocked = app.blocked_channels()
         self.assertIn("plan-a", blocked)
         self.assertIn("订阅已过期", blocked["plan-a"])

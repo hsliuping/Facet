@@ -259,6 +259,7 @@ def _to_openai(body: dict) -> dict:
             continue
         # user side: tool_result blocks become role:"tool" messages first
         parts: list[dict] = []
+        images: list[dict] = []
         for block in blocks:
             if not isinstance(block, dict):
                 continue
@@ -266,7 +267,15 @@ def _to_openai(body: dict) -> dict:
             if kind == "tool_result":
                 messages.append({"role": "tool",
                                  "tool_call_id": str(block.get("tool_use_id") or ""),
-                                 "content": _result_body(block.get("content"))})
+                                 "content": _text_of(_result_body(block.get("content")))})
+                # Claude Code 会把截图等图片塞进 tool_result 的 content 块；
+                # OpenAI 协议的 tool 消息带不了图片，转成紧随其后的 user
+                # 消息（连续 user 消息是合法序列）。
+                content = block.get("content")
+                if isinstance(content, list):
+                    for sub in content:
+                        if isinstance(sub, dict) and sub.get("type") == "image":
+                            images.append(_image_part(sub))
             elif kind == "text":
                 parts.append({"type": "text", "text": str(block.get("text") or "")})
             elif kind == "image":
@@ -277,6 +286,8 @@ def _to_openai(body: dict) -> dict:
                                  "content": "".join(p["text"] for p in parts)})
             else:
                 messages.append({"role": "user", "content": parts})
+        if images:
+            messages.append({"role": "user", "content": images})
     out["messages"] = messages
     for key in ("temperature", "top_p", "stream"):
         if body.get(key) is not None:

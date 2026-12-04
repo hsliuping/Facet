@@ -144,6 +144,36 @@ class RequestConversionTests(unittest.TestCase):
         self.assertEqual(out["stop"], ["STOP"])
         self.assertEqual(out["max_tokens"], 64)
 
+    def test_tool_result_images_become_user_message(self):
+        # Claude Code 把截图塞进 tool_result 的 content 块；OpenAI 协议的
+        # tool 消息带不了图片，转换后应落在紧随其后的 user 消息里。
+        body = {
+            "model": "claude-x", "max_tokens": 64,
+            "messages": [
+                {"role": "user", "content": "Screenshot?"},
+                {"role": "assistant", "content": [
+                    {"type": "tool_use", "id": "toolu_1", "name": "snap",
+                     "input": {}},
+                ]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1",
+                     "content": [
+                         {"type": "text", "text": "here"},
+                         {"type": "image", "source": {"type": "base64",
+                                                      "media_type": "image/png",
+                                                      "data": "AAAA"}},
+                     ]},
+                ]},
+            ],
+        }
+        out = convert_request(body, ANTHROPIC, OPENAI)
+        self.assertEqual(out["messages"][2],
+                         {"role": "tool", "tool_call_id": "toolu_1",
+                          "content": "here"})
+        self.assertEqual(out["messages"][3], {"role": "user", "content": [
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}},
+        ]})
+
     def test_tool_choice_matrix(self):
         base = {"model": "m", "messages": [], "tools": OPENAI_TOOLS}
         self.assertEqual(convert_request({**base, "tool_choice": "required"},

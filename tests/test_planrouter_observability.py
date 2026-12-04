@@ -301,6 +301,11 @@ class EndpointTests(GatewayFixture):
     def test_no_candidate_is_logged(self):
         self.start()
         app = self.httpd.app  # type: ignore[union-attr]
+        # 关闭跨协议回退：本用例验证的是「真正无候选时记 no_candidate」，
+        # 回退开着会从另一协议链找到候选并正常服务。
+        raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        raw["defaults"] = {"cross_protocol_fallback": False}
+        app.apply_config(raw, persist=False)
         now = time.time()
         for name in ("plan-a", "plan-b"):
             app.store.states[name].mark_cooldown(3600, "manual", now)

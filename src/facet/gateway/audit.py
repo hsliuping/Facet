@@ -20,6 +20,9 @@ ALLOWED_FIELDS = (
     "wire_model", "attempt", "status", "http_status", "cooldown_seconds",
     "tokens", "input_tokens", "cached_tokens", "ms", "stream", "sticky",
     "model_unverified", "vision", "billing", "rid",
+    # 跨协议回退命中时记录实际服务的协议（openai/anthropic）：排查
+    # Claude Code 等入口的调度路径时，一眼看出这条请求经过了协议转换。
+    "cross_protocol",
 )
 
 
