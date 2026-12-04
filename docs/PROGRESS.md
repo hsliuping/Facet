@@ -113,6 +113,7 @@
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-04 | Docker `:1.1.3` 补发：手动 workflow_dispatch 跑 publish-image（run `47329014121`），产出 `hsliup/facet:1.1.3` 与 `:latest` 双 tag（manifest sha `3953ffd…`）；此前 v1.1.3 tag 推送未触发 publish-image，Docker Hub 停在 1.1.2。**官网 pip 卡片已下架**（PyPI 无 1.1.x、命令必失败），pip 渠道说明补齐：`pyproject.toml` 加 Documentation/Repository/Changelog 三个 `[project.urls]`，README 安装表版本 1.1.0→1.1.3 并新增「pip 装完的三步」；`release.yml` 新增 publish to PyPI 步骤（PYPI_API_TOKEN 未配则跳过、同版本 400 幂等放行），下次发版验证 |
 | 2026-12-04 | 密钥手册状态勘误：手册截图早已于 2026-11-27 全部补齐（96 张、20 家全覆盖），同步修正三处过时描述——`api-key-guide.md` 开头「📷 截图位待补」改为实拍截图口径、PROGRESS.md「使用文档」浮窗条目移除「截图未补显示占位提示」、「已完成」密钥手册条目改为补齐完成态；历史记录与 `app.js` 截图加载失败兜底文案保留不动 |
 | 2026-11-27 | **v1.0.4 发布**：tag `v1.0.4` 推送触发 release.yml（GitHub Release + PyPI）与 publish-image.yml（Docker `:1.0.4`）；提交 `b2ab787`——上游 429/403 响应含余额/欠费类标记（balance/billing/欠费/账户等）时渠道**直接停用并写回 router.json**（重启不复活，控制台重新启用即可，审计原因 `account_disabled`，请求详情新增「渠道已停用（余额不足）」诊断），普通额度耗尽/限速类保持冷却（额度会自动重置）；新增 2 个用例，全量回归 1408 passed + 1 xfailed |
 | 2026-11-27 | **v1.0.3 发布**：tag `v1.0.3` 推送触发 release.yml 与 publish-image.yml（Docker `:1.0.3`）；提交 `1fb91a6`——流式故障转移三项修复：①首字节前不提交响应头（上游「回 200 后断流」可正常 failover，不再把截断包装成 200 完整回答）；②上游 transport 中断（IncompleteRead/reset/超时）按 `UpstreamStreamError` 冷却 30s（transient_network）+ 稳定性 -5（此前被误记为 success）；③已出字的流断了按客户端协议发规范 error SSE 事件且不再补 `[DONE]`/`response.completed`；静默截断检测（Content-Length 未读满即 EOF 不再当正常结束）、断流不再 bind_session 造成 30 分钟粘滞；新增 3 个用例，全量回归 1406 passed + 1 xfailed |
