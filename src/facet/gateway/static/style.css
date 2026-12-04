@@ -798,5 +798,23 @@ select.auto-model { background: var(--bg); color: var(--text); border: 1px solid
 .msg-body { color: var(--muted); font-size: 12.5px; margin: 6px 0 0; }
 .msg-actions { display: flex; gap: 8px; margin-top: 8px; }
 .msg-actions .btn { text-decoration: none; }
-.center-toggle { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 13px; }
+.center-toggle { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--text); }
+/* 全局 input 是 width:100% 的文本控件样式，复选框必须显式收回自身宽度，
+   否则会被拉伸成整行、勾选图标居中、标签文字被挤到最右侧。 */
+.center-toggle input { width: auto; margin: 0; flex: none; accent-color: var(--accent); }
+/* 中心设置表单：标签列固定宽、控件列对齐；勾选项成组放带边框面板。 */
+#messages-settings .kv { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; }
+#messages-settings .kv > span { flex: none; width: 220px; color: var(--muted); font-size: 12.5px; }
+#messages-settings .kv input { flex: 1; width: auto; max-width: 520px; margin: 0; }
+.center-toggle-group {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 20px; margin: 14px 0 4px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: 10px;
+  background: var(--panel-2, rgba(255, 255, 255, .02));
+}
+@media (max-width: 720px) {
+  #messages-settings .kv { flex-direction: column; align-items: stretch; gap: 6px; }
+  #messages-settings .kv > span { width: auto; }
+  .center-toggle-group { grid-template-columns: 1fr; }
+}
 #messages-list .kv input.filter-input { width: 60%; max-width: 420px; }

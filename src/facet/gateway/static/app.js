@@ -3458,10 +3458,12 @@ function renderMessagesSettings(data) {
       value="${esc(settings.url || '')}" placeholder="https://api.aifacet.cn"></div>
     <div class="kv"><span>签名公钥（高级，一般留空用内置）</span><input id="center-key" class="filter-input"
       value="${esc(settings.public_key || '')}" placeholder="留空使用内置公钥"></div>
-    ${boolFields.map(([key, label]) => `
-      <label class="check center-toggle" title="${esc(label)}">
-        <input type="checkbox" data-center-setting="${key}" ${settings[key] ? 'checked' : ''}>${esc(label)}
-      </label>`).join('')}
+    <div class="center-toggle-group">
+      ${boolFields.map(([key, label]) => `
+        <label class="check center-toggle" title="${esc(label)}">
+          <input type="checkbox" data-center-setting="${key}" ${settings[key] ? 'checked' : ''}>${esc(label)}
+        </label>`).join('')}
+    </div>
     <div class="actions" style="margin-top:10px">
       <button class="btn small" id="btn-save-center-settings">保存设置</button>
     </div>`;
