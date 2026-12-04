@@ -161,7 +161,7 @@ docker run -d --name facet -p 8787:8787 \
 <!-- ledger-stats:start -->
   预置渠道 **14** 个（其中 **12 个**带免费额度），由 ledger/ 自动生成（tools/ledger/gen_seed.py，2026-11-30T22:57:12+08:00）。
 <!-- ledger-stats:end -->
-- 镜像 tag：`:latest` 跟随最新正式版；`:1.0.4` 锁定当前版本。
+- 镜像 tag：`:latest` 跟随最新正式版；`:1.1.3` 锁定当前版本。
 
 ### 仓库 compose（自带 mock 上游，开箱冒烟）
 

@@ -40,7 +40,7 @@ Facet 1.1.0 新增**中心同步与消息中心**：网关自动从中心拉取�
 |---|---|
 | Windows 安装包 | 到 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `Facet-Setup-1.1.0.exe` 重装；数据在 `%LOCALAPPDATA%\Facet`，升级不丢 |
 | Docker | `docker pull hsliup/facet:1.1.0`（或 `:latest`）后重启容器；数据卷保留 |
-| pip | `pip install facet-models==1.1.0`（⚠️ PyPI 上的 `facet-models` 默认解析到日期版号更高的旧版 2026.9.1，务必显式锁版本） |
+| pip | `pip install facet-models==1.1.0`（PyPI 另有日期版号更高的旧日期包 2026.9.1，务必显式锁版本） |
 | 源码 | `git pull && pip install -e .` |
 
 升级后无需任何操作：注册表同步自动开始，新功能在控制台「消息」页查看。
