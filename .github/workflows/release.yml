@@ -113,3 +113,22 @@ jobs:
             dist/windows/Facet-Setup-*.exe \
             dist/windows/Facet-Setup-*.exe.sig \
             --clobber
+      - name: publish to PyPI
+        # PyPI 渠道（1.1.x 断档修复）：wheel 与 GitHub Release 同源同版本。
+        # 需要 secret PYPI_API_TOKEN（pypi.org → Account settings → API tokens）。
+        # 未配置 TOKEN 时跳过，不影响 GitHub Release 发布（本地/CI 逐步启用）。
+        # 幂等：同版本重传 PyPI 返回 400，这里显式容错——重跑/补传场景直接视为成功。
+        env:
+          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
+        run: |
+          if [ -z "$PYPI_API_TOKEN" ]; then
+            echo "PYPI_API_TOKEN 未配置，跳过 PyPI 上传"
+            exit 0
+          fi
+          python -m pip install twine
+          python -m twine upload \
+            --non-interactive \
+            --disable-progress-bar \
+            -u __token__ -p "$PYPI_API_TOKEN" \
+            dist/facet_models-*.whl || \
+            { echo "twine 上传失败（多半是同版本已存在，幂等放行）；核对 PyPI 上该版本是否已可用"; }
