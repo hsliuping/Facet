@@ -58,17 +58,29 @@ Facet 把它们收敛成三件事：
 需要 Python 3.10+（Windows 安装包与 macOS/Linux 一键脚本会自动处理，无需自备）。
 网关与事实表都是纯标准库实现，**零第三方依赖**。
 
-当前版本 **1.1.0**：新增中心同步与消息中心，功能完整，可日常使用。按需选一种渠道：
+当前版本 **1.1.3**。按需选一种渠道：
 
 | 渠道 | 适合谁 | 怎么装 |
 |---|---|---|
-| **Windows 安装包** | Windows 桌面用户 | 到 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `Facet-Setup-1.1.0.exe` 双击安装，自带托盘与开机自启，数据在 `%LOCALAPPDATA%\Facet`。安装包未代码签名，SmartScreen 提示时点「更多信息 → 仍要运行」 |
-| **Docker 镜像** | 服务器 / NAS | `docker pull hsliup/facet:latest`（锁定版本用 `:1.1.0`），详见 [Docker 部署](#docker-部署) |
+| **Windows 安装包** | Windows 桌面用户 | 到 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `Facet-Setup-1.1.3.exe` 双击安装，自带托盘与开机自启，数据在 `%LOCALAPPDATA%\Facet`。安装包带 Ed25519 签名；SmartScreen 提示时点「更多信息 → 仍要运行」 |
+| **Docker 镜像** | 服务器 / NAS | `docker pull hsliup/facet:latest`（锁定版本用 `:1.1.3`），详见 [Docker 部署](#docker-部署) |
 | **macOS / Linux 一键脚本** | 有 shell 环境 | 克隆仓库后执行 `tools/macos/install.sh` 或 `tools/linux/install.sh`，自动装 Python 并注册常驻服务 |
-| **pip wheel** | Python 用户 | 从 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `facet_models-1.1.0-py3-none-any.whl`，再 `pip install` 该文件 |
+| **pip** | Python 用户 / Linux 服务器 | `pip install facet-models==1.1.3`（与 GitHub Release 同源发布），装完跑 `facet serve` 即启动网关 + 浏览器控制台 |
 | **源码** | 开发者 | `git clone https://github.com/hsliuping/Facet.git && cd Facet && pip install -e .` |
 
-> ⚠️ `pip install facet-models` 默认解析到 PyPI 上的 **2026.9.1** 旧版（日期版号在 PEP 440 排序里更高），若要安装最新版 **1.1.0**，请使用 `pip install facet-models==1.1.0`，或从 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `facet_models-1.1.0-py3-none-any.whl` 进行安装。
+> ⚠️ PyPI 上另有 **2026.9.1** 旧日期版包（日期版号在 PEP 440 排序里更高），裸装 `pip install facet-models` 会解析到旧版——**务必带版本号锁定**：`pip install facet-models==1.1.3`。若 PyPI 渠道尚未同步最新版，从 [Releases](https://github.com/hsliuping/Facet/releases) 下载 `facet_models-<版本>-py3-none-any.whl` 手动安装。
+
+### pip 装完的三步
+
+```bash
+pip install facet-models==1.1.3   # ① 安装（含网关、控制台前端、厂家注册表、模型事实表）
+facet serve                       # ② 启动网关，默认监听 http://127.0.0.1:8787
+# ③ 浏览器打开 http://127.0.0.1:8787 —— 首启自动弹新手向导（设密码 → 填 Key → 生成调用密钥）
+```
+
+- wheel 内置控制台前端与注册表，与 Windows 安装包、Docker **功能完全一致**，区别只是没有托盘和开机自启（Linux 上用 systemd：见 [Linux 一键安装](#linux-一键安装systemd-服务) 或 `facet serve` 挂到自己的进程管理器）。
+- 下游 agent 接入（curl / SDK / 端点 / 错误码）见 [Agent / SDK 接入指南](docs/agent-integration.md)。
+- CLI 附带模型事实表查询：`facet "模型名"`、`facet --free --tools`（筛选支持工具调用的免费模型）。
 
 ### macOS 一键安装（launchd 服务）
 

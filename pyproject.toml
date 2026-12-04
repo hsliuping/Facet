@@ -26,6 +26,9 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/hsliuping/Facet"
+Documentation = "https://github.com/hsliuping/Facet/blob/main/docs/agent-integration.md"
+Repository = "https://github.com/hsliuping/Facet"
+Changelog = "https://github.com/hsliuping/Facet/releases"
 
 [project.scripts]
 facet = "facet.cli:main"
