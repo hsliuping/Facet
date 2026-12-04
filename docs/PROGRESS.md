@@ -4,7 +4,7 @@
 > 对应项或移入「已完成」，并在文末「更新记录」追加一行。本文件是唯一的进度
 > 基准，功能口径以 [README.md](../README.md) 为准。
 
-**最后更新**：2026-11-27
+**最后更新**：2026-12-04
 
 ---
 
@@ -56,7 +56,7 @@
 - [x] 渠道、厂家实时搜索过滤；顶部指标随渠道过滤联动（显示 `X / Y`）（`3a69154`）
 - [x] 冷却中渠道黄色高亮 + 「冷却中 · 剩 N 分钟」标签（`3a69154`）
 - [x] 渠道行内「测试」按钮（免开编辑器）；测试模型名随渠道保存（`test_model`）；测试通过自动解除冷却（`3a69154`）
-- [x] 渠道「使用文档」浮窗：页内渲染本地手册 `docs/api-key-guide.md` 对应厂家小节，不跳厂家官网；浮层独立于编辑器（关闭后草稿完好），可切换完整手册并按锚点跳转；`/api/guide` 按请求读盘（改手册即时生效），`/api/guide/img` 限 docs 目录内防穿越；截图未补显示占位提示；渲染修复：步骤间空行不再打断编号、截图原地水合不跑位
+- [x] 渠道「使用文档」浮窗：页内渲染本地手册 `docs/api-key-guide.md` 对应厂家小节，不跳厂家官网；浮层独立于编辑器（关闭后草稿完好），可切换完整手册并按锚点跳转；`/api/guide` 按请求读盘（改手册即时生效），`/api/guide/img` 限 docs 目录内防穿越；渲染修复：步骤间空行不再打断编号、截图原地水合不跑位
 - [x] 定时任务可视化：抽出 `ScheduledTask` 基类统一三个后台循环（目录刷新 / 自维护 / 免费额度对齐）的开关、周期与状态回写，新增 `GET /api/tasks` 与「自维护」面板的「定时任务」卡片（任务 / 状态 / 周期 / 上次运行 / 下次运行 / 上次结果），手动触发也会回写「上次运行」（`819567a`）
 - [x] 管理密钥首启简化：默认 `admin`（`DEFAULT_ADMIN_KEY`），登录后可用右上角「管理密钥」重设自定义值或随机生成（`POST /api/admin/key` 写回 `router.json` 并立即生效）；管理接口不再接受网关 key，compose / `.env` 默认 `ROUTER_ADMIN_KEY=admin`（`819567a`）
 - [x] 渠道行「复制」：一键整体克隆渠道（端点、真实密钥或 `env:` 引用、模型映射、限流、计费标注），新名自动 `-copy` 去重并紧跟源渠道落盘热生效；克隆不继承冷却状态、不自动加入路由链（`210e2c5`）
@@ -67,7 +67,7 @@
 - [x] 零密钥首启：无 `router.json` 时自动播种（匿名 Pollinations + NVIDIA NIM 等禁用模板）并直接启动（`bee55c8`）
 - [x] README 双语：两层定位、网关运维、免费池、非目标（`9a1d36e`、`f62139c`、`0c983d6`）
 - [x] `docs/`：竞品分析、DeepSeek superagent 对接分析（含 P0–P3 行动清单）、DSH 接入实操样例 [planrouter-dsh-integration.md](planrouter-dsh-integration.md)（provider patch 配置、profile 搭建、启动验证、踩坑清单，均来自实测）
-- [x] 渠道密钥获取手册 `docs/api-key-guide.md`：20 家厂家 key 获取指引 + 截图位（NVIDIA 已补 4 张，其余待补）
+- [x] 渠道密钥获取手册 `docs/api-key-guide.md`：20 家厂家 key 获取指引，96 张实拍截图全部补齐（引用 0 缺失 0 孤儿）
 - [x] 注册表新增 LLM7 / OVHcloud 免费匿名条目；无候选 503 改为逐渠道状态（disabled/cooling…）+ 启用指引
 
 ---
@@ -113,6 +113,7 @@
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-04 | 密钥手册状态勘误：手册截图早已于 2026-11-27 全部补齐（96 张、20 家全覆盖），同步修正三处过时描述——`api-key-guide.md` 开头「📷 截图位待补」改为实拍截图口径、PROGRESS.md「使用文档」浮窗条目移除「截图未补显示占位提示」、「已完成」密钥手册条目改为补齐完成态；历史记录与 `app.js` 截图加载失败兜底文案保留不动 |
 | 2026-11-27 | **v1.0.4 发布**：tag `v1.0.4` 推送触发 release.yml（GitHub Release + PyPI）与 publish-image.yml（Docker `:1.0.4`）；提交 `b2ab787`——上游 429/403 响应含余额/欠费类标记（balance/billing/欠费/账户等）时渠道**直接停用并写回 router.json**（重启不复活，控制台重新启用即可，审计原因 `account_disabled`，请求详情新增「渠道已停用（余额不足）」诊断），普通额度耗尽/限速类保持冷却（额度会自动重置）；新增 2 个用例，全量回归 1408 passed + 1 xfailed |
 | 2026-11-27 | **v1.0.3 发布**：tag `v1.0.3` 推送触发 release.yml 与 publish-image.yml（Docker `:1.0.3`）；提交 `1fb91a6`——流式故障转移三项修复：①首字节前不提交响应头（上游「回 200 后断流」可正常 failover，不再把截断包装成 200 完整回答）；②上游 transport 中断（IncompleteRead/reset/超时）按 `UpstreamStreamError` 冷却 30s（transient_network）+ 稳定性 -5（此前被误记为 success）；③已出字的流断了按客户端协议发规范 error SSE 事件且不再补 `[DONE]`/`response.completed`；静默截断检测（Content-Length 未读满即 EOF 不再当正常结束）、断流不再 bind_session 造成 30 分钟粘滞；新增 3 个用例，全量回归 1406 passed + 1 xfailed |
 | 2026-11-27 | **v1.0.2 发布**：tag `v1.0.2` 推送触发 release.yml（GitHub Release + PyPI）与 publish-image.yml（Docker `latest` / `:1.0.2`）；版本号 pyproject 与两处 `__version__` 同步，README / 演示脚本安装包引用改 1.0.2；全量回归 1403 passed + 1 xfailed |
