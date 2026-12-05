@@ -113,6 +113,7 @@
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-05 | **v1.1.4 发布**（发版流程已固化为 `.claude/skills/facet-release/SKILL.md`，本次按 skill 执行）：跨协议回退——`defaults.cross_protocol_fallback` 默认开，anthropic 入口在本协议候选全空时改用另一协议同名路由链再选一次（转换在渠道边界现场完成），Claude Code 可直接吃到整个 openai 渠道池；exact 请求绝不降级；审计新增 `cross_protocol` 字段与 `X-Routed-Cross-Protocol` 响应头；tool_result 内图片块转 user 消息。**PyPI 渠道恢复**：release.yml 的 publish to PyPI 步骤首次实战，`pip install facet-models==1.1.4` 真实可用；PyPI 页面新增 Documentation/Repository/Changelog 链接；版本号三处统一 1.1.4（gateway 从 1.1.0 欠账补齐）；控制台缓存版本 20261205-01。消息页中心设置排版修复。全量回归 1502 passed + 192 subtests |
 | 2026-12-04 | Docker `:1.1.3` 补发：手动 workflow_dispatch 跑 publish-image（run `47329014121`），产出 `hsliup/facet:1.1.3` 与 `:latest` 双 tag（manifest sha `3953ffd…`）；此前 v1.1.3 tag 推送未触发 publish-image，Docker Hub 停在 1.1.2。**官网 pip 卡片已下架**（PyPI 无 1.1.x、命令必失败），pip 渠道说明补齐：`pyproject.toml` 加 Documentation/Repository/Changelog 三个 `[project.urls]`，README 安装表版本 1.1.0→1.1.3 并新增「pip 装完的三步」；`release.yml` 新增 publish to PyPI 步骤（PYPI_API_TOKEN 未配则跳过、同版本 400 幂等放行），下次发版验证 |
 | 2026-12-04 | 密钥手册状态勘误：手册截图早已于 2026-11-27 全部补齐（96 张、20 家全覆盖），同步修正三处过时描述——`api-key-guide.md` 开头「📷 截图位待补」改为实拍截图口径、PROGRESS.md「使用文档」浮窗条目移除「截图未补显示占位提示」、「已完成」密钥手册条目改为补齐完成态；历史记录与 `app.js` 截图加载失败兜底文案保留不动 |
 | 2026-11-27 | **v1.0.4 发布**：tag `v1.0.4` 推送触发 release.yml（GitHub Release + PyPI）与 publish-image.yml（Docker `:1.0.4`）；提交 `b2ab787`——上游 429/403 响应含余额/欠费类标记（balance/billing/欠费/账户等）时渠道**直接停用并写回 router.json**（重启不复活，控制台重新启用即可，审计原因 `account_disabled`，请求详情新增「渠道已停用（余额不足）」诊断），普通额度耗尽/限速类保持冷却（额度会自动重置）；新增 2 个用例，全量回归 1408 passed + 1 xfailed |
