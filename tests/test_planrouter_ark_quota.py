@@ -178,9 +178,9 @@ class FetchAgentPlanTests(unittest.TestCase):
         self.assertTrue(plan["auto_renew"])
         self.assertEqual(plan["windows"], [
             {"level": "five_hour", "quota": 100.0, "used": 2.5,
-             "reset_ts": 1794387681},
+             "percent": 2.5, "reset_ts": 1794387681},
             {"level": "daily", "quota": 400.0, "used": 10.0,
-             "reset_ts": 1794435200},
+             "percent": 2.5, "reset_ts": 1794435200},
         ])
 
     def test_epoch_seconds_reset_passes_through(self):

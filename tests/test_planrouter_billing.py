@@ -8,6 +8,7 @@ pay-as-you-go. Internal aliases (auto/free) keep the console chain order.
 """
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import date, timedelta
 
@@ -15,7 +16,11 @@ import time
 from unittest import mock
 
 from facet.gateway.core import parse_config
-from facet.gateway.server import App, _plan_window_remaining
+from facet.gateway.server import (
+    App,
+    _plan_window_remaining,
+    _plan_window_remaining_detail,
+)
 
 # Expiry fixtures are relative to today: hardcoded calendar dates rot as the
 # clock passes them (2026-11-20 expired one day after the suite last ran
@@ -190,6 +195,38 @@ class BillingOrderTests(unittest.TestCase):
         self.assertEqual(items["plan-soon"]["billing"]["expiry"], SOON_ISO)
         self.assertEqual(items["payg-a"]["billing"]["group"], 3)
         self.assertEqual(items["payg-a"]["billing"]["expiry"], "")
+        # No usable vendor/manual quota: do not invent a 0% display.
+        self.assertNotIn("remaining", items["plan-soon"]["billing"])
+
+    def test_ui_state_exposes_real_zero_remaining(self):
+        exhausted = subscription("soon", SOON_ISO, ["plan-soon"])
+        exhausted["quota_limit"] = 100
+        exhausted["quota_used"] = 100
+        app = app_with([exhausted])
+        billing = {c["name"]: c["billing"] for c in app.ui_state()["channels"]}
+        self.assertEqual(billing["plan-soon"]["remaining"], 0.0)
+        self.assertEqual(billing["plan-soon"]["source"], "manual")
+
+
+class StartupBillingTests(unittest.TestCase):
+    """App 构造期就要能算计费排序，不能依赖构造后再注入订阅。"""
+
+    def test_constructor_refreshes_billing_with_loaded_subscriptions(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "subscriptions.json"
+            record = subscription("soon", SOON_ISO, ["plan-soon"])
+            path.write_text(json.dumps({"subscriptions": [record]}),
+                            encoding="utf-8")
+            app = App(parse_config(billing_config()),
+                      subscriptions_file=str(path))
+            try:
+                self.assertIn("plan-soon", app.store.billing_ranks)
+                self.assertEqual(app.store.billing_ranks["plan-soon"][0], 0)
+            finally:
+                app._plan_pool.shutdown(wait=False)
 
 
 class PlanWindowRemainingTests(unittest.TestCase):
@@ -230,6 +267,25 @@ class PlanWindowRemainingTests(unittest.TestCase):
                              "percent": 99}]}
         self.assertAlmostEqual(_plan_window_remaining(plan), 0.9)
 
+    def test_detail_distinguishes_unknown_from_exhausted(self):
+        self.assertEqual(
+            _plan_window_remaining_detail({"windows": [
+                {"level": "monthly", "percent": 100},
+            ]}),
+            (0.0, "monthly"),
+        )
+        self.assertIsNone(_plan_window_remaining_detail(
+            {"windows": [{"level": "monthly"}]}))
+        # Missing absolute values must not turn into numeric zero and
+        # override a valid vendor percent.
+        self.assertEqual(
+            _plan_window_remaining_detail({"windows": [
+                {"level": "monthly", "quota": 10000, "used": None,
+                 "percent": 40},
+            ]}),
+            (0.6, "monthly"),
+        )
+
     def test_clamp_bounds(self):
         # percent>100（超卖/限流异常）、used>quota、quota=0、空 windows → 0。
         self.assertEqual(_plan_window_remaining(
@@ -261,6 +317,26 @@ class DrainOrderTests(unittest.TestCase):
         key = app._plan_cache_key("agent", "ak-test", "sk-test")
         app.plan_entries[key] = {"snapshot": plan, "error": "", "ts": time.time()}
         app._refresh_billing_ranks()
+
+    def test_channel_billing_matches_subscription_monthly_window(self):
+        soon = subscription("soon", SOON_ISO, ["plan-soon"])
+        app = app_with([soon])
+        plan = {"windows": [
+            {"level": "session", "percent": 0.17, "reset_ts": 100},
+            {"level": "weekly", "percent": 16.02, "reset_ts": 200},
+            {"level": "monthly", "percent": 50.68, "reset_ts": 300},
+        ]}
+        self.seed_plan(app, soon, plan)
+        expected = _plan_window_remaining_detail(plan)
+        self.assertEqual(expected, (0.4932, "monthly"))
+        billing = {c["name"]: c["billing"] for c in app.ui_state()["channels"]}
+        self.assertEqual(billing["plan-soon"]["remaining"], expected[0])
+        self.assertEqual(billing["plan-soon"]["window"], "monthly")
+
+        payload = app.subscriptions_payload()
+        row = next(r for r in payload["subscriptions"] if r["id"] == "soon")
+        self.assertEqual(
+            _plan_window_remaining_detail(row["vendor_plan"]), expected)
 
     def test_auto_drains_urgent_plan_first(self):
         # 与 test_auto_alias_keeps_chain_order 同一拓扑，但 plan-soon 的

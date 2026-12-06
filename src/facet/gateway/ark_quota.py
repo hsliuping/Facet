@@ -211,6 +211,11 @@ def fetch_agent_plan(ak: str, sk: str, timeout: float = 30.0,
             reset = None  # absent or a sentinel like -1 (no reset scheduled)
         windows.append({
             "level": level, "quota": quota, "used": used,
+            # Percent is the consumed share, matching Coding Plan. Keep the
+            # absolute AFP values for tooltips/auditing, but let every plan
+            # window render remaining percentage consistently.
+            "percent": (round(min(100.0, max(0.0, used * 100.0 / quota)), 2)
+                         if quota > 0 else None),
             "reset_ts": reset,
         })
     return {

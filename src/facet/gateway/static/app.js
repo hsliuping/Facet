@@ -654,12 +654,19 @@ function billingBadge(c) {
   const tip = '显式模型请求的计费优先级：包月（快到期优先）→ 免费档 → 按量';
   if (b.group === 0) {
     let extra = '';
-    if (b.expiry && b.burn > 0) {
-      const days = Math.max(Math.floor((new Date(b.expiry) - new Date()) / 86400000), 0) + 1;
-      const pct = Math.round(b.burn * days * 100);
-      if (pct > 0) extra = ` · 剩约${pct}%`;
+    let quotaTip = '暂无可用余量数据';
+    const hasRemaining = b.remaining !== null && b.remaining !== undefined
+      && b.remaining !== '' && Number.isFinite(Number(b.remaining));
+    if (hasRemaining) {
+      const pct = Math.max(0, Math.min(100, Number(b.remaining) * 100));
+      const labels = { monthly: '月', weekly: '周', daily: '日',
+        session: '会话', five_hour: '5小时' };
+      const windowLabel = labels[b.window] || '';
+      extra = ` · ${windowLabel}剩 ${pct.toFixed(1)}%`;
+      quotaTip = `${windowLabel || '当前'}窗口剩余 ${pct.toFixed(1)}%`
+        + '；与「套餐订阅」使用同一余量窗口，不按到期日折算';
     }
-    return `<span class="tag plan" title="${tip}；同日到期时剩余额度多者优先">包月${b.expiry ? '·' + b.expiry : ''}${extra}</span>`;
+    return `<span class="tag plan" title="${esc(tip + '；' + quotaTip)}；同日到期时剩余额度多者优先">包月${b.expiry ? '·' + esc(b.expiry) : ''}${extra}</span>`;
   }
   if (b.group === 1) return `<span class="tag plan" title="${tip}">包月·未登记到期</span>`;
   if (b.group === 2) return `<span class="tag free" title="${tip}">免费档</span>`;
@@ -2050,7 +2057,22 @@ $('btn-dsh-open').onclick = async (ev) => {
 // (Volcengine plans, OpenCode Go) replace the hand-typed remainder when
 // available; the local number stays in the editor and the banner logic, it
 // just loses the display slot.
-function vendorUsageHtml(vp) {
+function vendorWindowUsage(w) {
+  const quota = Number(w.quota);
+  // Number(null) and Number('') are both 0; only treat used as present when
+  // the raw value is non-empty, otherwise a valid percent would be overridden
+  // by a bogus "used 0 / quota N".
+  const hasUsed = w.used !== null && w.used !== undefined && w.used !== '';
+  const used = hasUsed ? Number(w.used) : NaN;
+  const hasAbsolute = Number.isFinite(quota) && quota > 0
+    && Number.isFinite(used);
+  let usedPct = (w.percent === null || w.percent === undefined || w.percent === '')
+    ? NaN : Number(w.percent);
+  if (hasAbsolute) usedPct = used * 100 / quota;
+  return { quota, used, hasAbsolute, usedPct };
+}
+
+function vendorUsageHtml(vp, planRow = false) {
   if (!vp) return '';
   if (vp.error && !vp.windows) {
     return `<span class="sub-note">厂家余量获取失败：${esc(vp.error)}${vp.stale ? '（显示上次快照）' : ''}</span>`;
@@ -2062,31 +2084,39 @@ function vendorUsageHtml(vp) {
     // budgets the generic math below cannot.
     const texts = vp.windows.filter((w) => w.text);
     if (texts.length) return texts.map((w) => esc(w.text)).join(' · ');
-    // Coding Plan windows report Percent only; Agent Plan (AFP) reports the
-    // absolute Quota/Used, which reads better so it wins when present.
-    const absolute = vp.windows.some((w) => w.quota !== undefined && w.quota !== null);
-    const win = absolute
-      ? vp.windows.map((w) =>
-          `${levels[w.level] || esc(w.level)} 已用 ${fmtNum(w.used)} / ${fmtNum(w.quota)}`)
-        .join(' · ')
-      : vp.windows
-          .filter((w) => w.percent !== null && w.percent !== undefined)
-          .map((w) => {
-            // OpenCode Go reports ISO reset stamps; surfacing the monthly
-            // one answers "when does the quota come back" at a glance.
-            const reset = (vp.provider === 'opencode'
-              && w.level === 'monthly' && w.reset_ts)
-              ? `（${new Date(w.reset_ts * 1000).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })} 重置）`
-              : '';
-            const bad = w.status && w.status !== 'ok' ? `（${esc(w.status)}）` : '';
-            return `${levels[w.level] || esc(w.level)} 剩 ${Math.max(0, 100 - w.percent).toFixed(1)}%${reset}${bad}`;
-          })
-          .join(' · ');
+    // Subscription plan rows use "remaining %" consistently across Coding,
+    // Agent/AFP and OpenCode. Pay-as-you-go channel cards keep their absolute
+    // usage. Older Agent snapshots may lack percent, so derive it from
+    // used/quota; the exact values remain available in the tooltip.
+    const win = vp.windows
+      .map((w) => {
+        const { quota, used, hasAbsolute, usedPct } = vendorWindowUsage(w);
+        if (!Number.isFinite(usedPct)) return '';
+        const label = levels[w.level] || esc(w.level);
+        if (!planRow && hasAbsolute) {
+          return `${label} 已用 ${fmtNum(used)} / ${fmtNum(quota)}`;
+        }
+        const remaining = Math.max(0, Math.min(100, 100 - usedPct));
+        // OpenCode Go reports ISO reset stamps; surfacing the monthly one
+        // answers "when does the quota come back" at a glance.
+        const reset = (vp.provider === 'opencode'
+          && w.level === 'monthly' && w.reset_ts)
+          ? `（${new Date(w.reset_ts * 1000).toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })} 重置）`
+          : '';
+        const bad = w.status && w.status !== 'ok' ? `（${esc(w.status)}）` : '';
+        const absolute = hasAbsolute
+          ? ` title="已用 ${fmtNum(used)} / ${fmtNum(quota)}"` : '';
+        return `<span${absolute}>${label} 剩 ${remaining.toFixed(1)}%</span>${reset}${bad}`;
+      })
+      .filter(Boolean)
+      .join(' · ');
     const meta = [vp.plan
         ? `${esc(vp.plan)}${vp.plan_type ? ` ${esc(vp.plan_type)}` : ''}` : '',
       vp.end_time ? `到期 ${esc(vp.end_time.slice(0, 10))}` : '']
       .filter(Boolean).join(' · ');
-    return `${esc(win)}${meta ? `<br><span class="sub-note">${meta}</span>` : ''}`;
+    // win is built from escaped labels/statuses and numeric values only;
+    // do not escape the whole string or tooltip <span> tags become visible.
+    return `${win}${meta ? `<br><span class="sub-note">${meta}</span>` : ''}`;
   }
   if (vp.windows && !vp.windows.length) {
     // Structured money ledger (voucher channels): 可用/现金/代金券 split
@@ -2113,7 +2143,7 @@ function planQuotaCell(r) {
     ? '—'
     : `${r.quota_remaining} ${r.quota_unit || ''}${r.quota_ratio !== null && r.quota_ratio !== undefined ? ` · ${Math.round(r.quota_ratio * 100)}%` : ''}`;
   const vp = r.vendor_plan;
-  const html = vp ? vendorUsageHtml(vp) : '';
+  const html = vp ? vendorUsageHtml(vp, true) : '';
   return html || esc(quota);
 }
 
@@ -2727,6 +2757,7 @@ async function maintainVendor(id) {
         + '本次为规则提取；可点「测试维护模型」探测免费模型', 'warn');
     }
     alerts.forEach((a) => toast(a.message, 'warn'));
+    if (suggestions) toast('新增模型不会自动写入；请到「自维护」页逐项审核采纳', 'warn');
     await loadProviders();
     renderVendors();
   } catch (err) { toast(err.message, 'bad'); }

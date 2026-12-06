@@ -4,7 +4,10 @@ from __future__ import annotations
 import base64
 import io
 import json
+import shutil
+import subprocess
 import tempfile
+import textwrap
 import threading
 import time
 import unittest
@@ -505,6 +508,59 @@ class ConsoleTests(unittest.TestCase):
         self.assertTrue(channels["plan-a"]["placeholder_key"])
         # 本来就没有密钥的渠道：configured=False 但不是占位符
         self.assertFalse(channels["claude"]["placeholder_key"])
+
+    def test_plan_quota_cells_use_remaining_percent_for_all_vendors(self):
+        from facet.gateway.ui import STATIC_DIR
+        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn("function vendorUsageHtml(vp, planRow = false)", js)
+        self.assertIn("const html = vp ? vendorUsageHtml(vp, true) : ''", js)
+        self.assertIn("const remaining = Math.max(0, Math.min(100, 100 - usedPct))", js)
+        self.assertIn("剩 ${remaining.toFixed(1)}%", js)
+        self.assertIn('title="已用 ${fmtNum(used)} / ${fmtNum(quota)}"', js)
+        self.assertIn("return `${win}${meta ?", js)
+        self.assertNotIn("return `${esc(win)}", js)
+        # Pay-as-you-go channel cards must not lose absolute usage/money.
+        self.assertIn("if (!planRow && hasAbsolute)", js)
+        # Channel badges consume the billing snapshot's selected plan window;
+        # they must not reconstruct quota from burn × subscription days.
+        self.assertIn("const hasRemaining = b.remaining !== null", js)
+        self.assertIn("Number(b.remaining) * 100", js)
+        self.assertIn("不按到期日折算", js)
+        self.assertNotIn("b.burn * days", js)
+
+    def test_vendor_window_js_handles_missing_used_without_zeroing(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node.js is unavailable")
+        from facet.gateway.ui import STATIC_DIR
+        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+
+        def source_of(name: str) -> str:
+            start = js.index(f"function {name}(")
+            next_function = js.index("\nfunction ", start + 1)
+            return js[start:next_function]
+
+        harness = textwrap.dedent(f"""
+            {source_of('vendorWindowUsage')}
+            const cases = [
+              {{quota: 10000, used: null, percent: 40}},
+              {{quota: 10000, used: '', percent: 40}},
+              {{quota: 10000, used: undefined, percent: 40}},
+              {{quota: 10000, used: 2500, percent: 99}},
+              {{quota: 10000, used: null, percent: null}},
+            ];
+            const out = cases.map(vendorWindowUsage);
+            if (out[0].usedPct !== 40 || out[0].hasAbsolute) throw new Error('null used');
+            if (out[1].usedPct !== 40 || out[1].hasAbsolute) throw new Error('empty used');
+            if (out[2].usedPct !== 40 || out[2].hasAbsolute) throw new Error('undefined used');
+            if (out[3].usedPct !== 25 || !out[3].hasAbsolute) throw new Error('absolute wins');
+            if (Number.isFinite(out[4].usedPct)) throw new Error('unknown must stay unknown');
+            console.log('ok');
+        """)
+        result = subprocess.run([node, "-e", harness], capture_output=True,
+                                text=True, timeout=20, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.strip(), "ok")
 
     def test_channels_page_separates_health_issues_from_redundancy(self):
         """Key problems are health issues; multi-owner model entries are

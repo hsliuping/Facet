@@ -385,6 +385,18 @@ def _remaining_days(stamp: datetime) -> int:
     return max((stamp.date() - datetime.now().date()).days, 0) + 1
 
 
+def _manual_remaining(record: dict) -> float | None:
+    """手工记账的剩余比例；没有有效额度时返回 None（区别于真实的 0%）。"""
+    try:
+        limit = float(record.get("quota_limit") or 0)
+        used = float(record.get("quota_used") or 0)
+    except (TypeError, ValueError):
+        return None
+    if limit <= 0:
+        return None
+    return max(0.0, min(1.0, (limit - used) / limit))
+
+
 def _burn_ratio(record: dict, stamp: datetime) -> float:
     """Remaining quota fraction per remaining day of one subscription.
 
@@ -394,38 +406,33 @@ def _burn_ratio(record: dict, stamp: datetime) -> float:
     expires. Plans without quota accounting return 0.0 and keep console
     chain order among themselves.
     """
-    try:
-        limit = float(record.get("quota_limit") or 0)
-        used = float(record.get("quota_used") or 0)
-    except (TypeError, ValueError):
+    remaining = _manual_remaining(record)
+    if remaining is None:
         return 0.0
-    if limit <= 0:
-        return 0.0
-    remaining = max(0.0, min(1.0, (limit - used) / limit))
     return remaining / _remaining_days(stamp)
 
 
-def _plan_window_remaining(plan: dict) -> float:
-    """真实剩余量比例 [0,1]，取自 vendor plan 快照的余量窗口。
+def _plan_window_remaining_detail(plan: dict) -> tuple[float, str] | None:
+    """Selected vendor window as ``(remaining_ratio, level)``.
 
-    各 vendor 的窗口形态不齐：火山 AgentPlan 给绝对值（quota/used），
-    CodingPlan / OpenCode Go 只给 percent（**已用**百分比，剩余要反向）。
-    窗口选择优先 monthly（套餐按月计），没有时取 reset_ts 最晚的窗口
-    （≈最长周期，避免拿 five_hour 的瞬时余量代表整月）。两种字段都缺的
-    窗口跳过；全不可用返回 0.0 —— 调用方回退到手工记账 _burn_ratio。
+    Return ``None`` only when no window has usable quota data; a genuine
+    exhausted window returns ``(0.0, level)`` so the UI can distinguish it
+    from "unknown". Window selection prefers monthly, then the latest
+    reset timestamp (the longest available period).
     """
     windows = [w for w in (plan.get("windows") or [])
                if isinstance(w, dict)]
-    scored: list[tuple[float, float]] = []  # (优先级键, 剩余率)
+    scored: list[tuple[float, float, float, str]] = []
     for window in windows:
         quota, used = window.get("quota"), window.get("used")
         percent = window.get("percent")
         remaining = None
         if (isinstance(quota, (int, float)) and isinstance(used, (int, float))
+                and not isinstance(quota, bool) and not isinstance(used, bool)
                 and quota > 0):
             # 绝对窗口：quota-used 为剩余，clamp 到 [0,1]（超用按 0）。
             remaining = max(0.0, min(1.0, (quota - used) / quota))
-        elif isinstance(percent, (int, float)):
+        elif isinstance(percent, (int, float)) and not isinstance(percent, bool):
             # percent 是已用百分比：反向取剩余；>100（超卖/限流异常）按 0。
             remaining = max(0.0, min(1.0, (100.0 - percent) / 100.0))
         if remaining is None:
@@ -434,13 +441,24 @@ def _plan_window_remaining(plan: dict) -> float:
             reset = float(window.get("reset_ts") or -1)
         except (TypeError, ValueError):
             reset = -1.0
+        level = str(window.get("level") or "")
         # monthly 优先；同优先级内 reset_ts 越晚周期越长，取其一代表。
-        scored.append((0.0 if str(window.get("level") or "") == "monthly"
-                       else 1.0, -reset, remaining))
+        scored.append((0.0 if level == "monthly" else 1.0,
+                       -reset, remaining, level))
     if not scored:
-        return 0.0
+        return None
     scored.sort(key=lambda item: (item[0], item[1]))
-    return scored[0][2]
+    return scored[0][2], scored[0][3]
+
+
+def _plan_window_remaining(plan: dict) -> float:
+    """真实剩余量比例 [0,1]，无可用窗口时为 0（排序/drain 回退语义）。
+
+    需要区分“未知”和“真实 0%”的界面调用方使用
+    :func:`_plan_window_remaining_detail`。
+    """
+    detail = _plan_window_remaining_detail(plan)
+    return detail[0] if detail else 0.0
 
 
 def _quota_at_epoch(at: str) -> float | None:
@@ -1640,7 +1658,11 @@ class App:
                                self.subscription_settings)
             except OSError as exc:
                 self._note_write_failure("subscriptions", exc)
-        self._refresh_billing_ranks()
+        # 注意：首次 _refresh_billing_ranks() 不能放在这里。它会通过
+        # _peek_vendor_plan() 读取 plan_entries/_plan_lock，并可能用到
+        # providers；这些状态在下面才初始化，提前调用会让带套餐凭据的
+        # 配置在启动时直接 AttributeError 崩溃。统一放到
+        # _load_vendor_quota() 之后执行。
         # Vendor registry (builtin providers.json + optional user overlay in
         # the config dir); a broken overlay must not keep the gateway down.
         try:
@@ -1728,6 +1750,10 @@ class App:
         # first page load. A channel-bound AK/SK and the vendor-level
         # fallback therefore each get their own cache slot.
         self.plan_entries: dict[str, dict] = {}
+        # Channel name -> display metadata for the subscription selected by
+        # billing ranks. Kept separate from the routing tuple so adding UI
+        # fields never changes sort order or core scheduling.
+        self._billing_plan_info: dict[str, dict] = {}
         self._plan_lock = threading.Lock()
         # Stale-while-revalidate workers: expired plan/usage snapshots are
         # served immediately and refreshed off-thread, so a console poll or
@@ -1735,6 +1761,8 @@ class App:
         self._plan_pool = ThreadPoolExecutor(max_workers=2,
                                              thread_name_prefix="vendor-refresh")
         self._load_vendor_quota()
+        # 厂商套餐快照、锁和后台线程池此时均已就绪，再计算计费/烧量排序。
+        self._refresh_billing_ranks()
         self.catalog_refresher: CatalogRefresher | None = None
         self.maintenance_runner: "MaintenanceRunner | None" = None
         self.free_align_runner: "FreeAlignRunner | None" = None
@@ -3027,6 +3055,9 @@ class App:
             if plan:
                 row["vendor_plan"] = plan
             rows.append(row)
+        # plan_for may have fetched a fresher snapshot than the last sweep;
+        # keep channel badges on exactly the same selected monthly window.
+        self._refresh_billing_ranks()
         return {
             "subscriptions": rows,
             "summary": self.subscription_summary(),
@@ -3062,11 +3093,14 @@ class App:
         """
         ranks: dict[str, tuple[int, float, float]] = {}
         drain: dict[str, float] = {}
+        plan_info: dict[str, dict] = {}
         for channel in self.config.channels:
             line = channel.business_line or channel.mode
             monthly = line in ("coding", "agent")
             expiry = float("inf")
             burn = 0.0
+            selected_remaining: float | None = None
+            selected_window = ""
             for record in self.subscriptions:
                 refs = record.get("channels") or []
                 if channel_ref(channel) not in refs and channel.name not in refs:
@@ -3085,22 +3119,42 @@ class App:
                 when = stamp.timestamp()
                 # vendor 窗口真实余量优先，手工记账回退；两者皆缺为 0。
                 plan = self._peek_vendor_plan(record) or {}
+                # An error response may carry the last good snapshot marked
+                # stale. The subscriptions table still renders those windows,
+                # so the channel badge must use the same stale values rather
+                # than silently switching to manual bookkeeping.
+                detail = _plan_window_remaining_detail(plan)
                 vendor_burn = 0.0
-                if plan and not plan.get("error"):
-                    remaining = _plan_window_remaining(plan)
-                    if remaining > 0:
-                        vendor_burn = remaining / _remaining_days(stamp)
+                if detail and detail[0] > 0 and not plan.get("error"):
+                    vendor_burn = detail[0] / _remaining_days(stamp)
                 ratio = vendor_burn if vendor_burn > 0 else _burn_ratio(record, stamp)
                 if ratio > 0:
                     drain[channel.name] = max(drain.get(channel.name, 0.0), ratio)
+                candidate_remaining = (detail[0] if detail else
+                                       _manual_remaining(record))
                 # Earliest expiry wins; on a tie the fuller plan does.
                 if when < expiry or (when == expiry and ratio > burn):
                     expiry, burn = when, ratio
+                    selected_remaining = candidate_remaining
+                    selected_window = detail[1] if detail else ""
+                elif (when == expiry and ratio == burn
+                      and selected_remaining is None
+                      and candidate_remaining is not None):
+                    # Same ordering key, but this record gives the UI real
+                    # quota data instead of "unknown".
+                    selected_remaining = candidate_remaining
+                    selected_window = detail[1] if detail else ""
             if monthly:
                 # A plan window bills every model on the channel; no
                 # per-wire refinement applies.
                 ranks[channel.name] = ((0, expiry, -burn) if expiry != float("inf")
                                        else (1, 0.0, 0.0))
+                if expiry != float("inf") and selected_remaining is not None:
+                    plan_info[channel.name] = {
+                        "remaining": selected_remaining,
+                        "window": selected_window,
+                        "source": "vendor" if selected_window else "manual",
+                    }
                 continue
             ranks[channel.name] = ((2, 0.0, 0.0) if channel.tier == "free"
                                    else (3, 0.0, 0.0))
@@ -3111,6 +3165,7 @@ class App:
                                                    else (3, 0.0, 0.0))
         self.store.billing_ranks = ranks
         self.store.drain_ranks = drain
+        self._billing_plan_info = plan_info
 
     def refresh_plan_drain(self) -> str:
         """PlanDrainRunner 的执行体：拉全量套餐余量，刷新烧量排序。
@@ -6041,6 +6096,7 @@ class App:
                 "expiry": (datetime.fromtimestamp(rank[1]).date().isoformat()
                            if rank[0] == 0 else ""),
                 "burn": -rank[2] if rank[0] == 0 else 0.0,
+                **self._billing_plan_info.get(channel.name, {}),
             }
             channels.append(item)
         return {
