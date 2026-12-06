@@ -14,7 +14,7 @@ facet 是独立可用的客户端；facet-center 是配套的私有服务端，�
 ## 服务器（生产）
 
 - **地址**：`118.89.187.218`（SSH：`ssh ubuntu@118.89.187.218`，~/.ssh/config 已配置）
-- **域名**：`https://center.skillgo.cn/`（facet-center 管理后台 + 账本分发入口）
+- **域名**：`https://center.aifacet.cn/`（facet-center 管理后台 + 账本分发入口；旧域名 center.skillgo.cn 并存）
 - **部署内容**：facet-center 服务端（systemd 服务，配置 `/etc/facet-center.env`，含 `CENTER_ADMIN_TOKEN`、`CENTER_GITHUB_TOKEN` 等）+ 一套生产 facet 网关
 - 账本产物在 `/opt/facet-center/render/`，采集配置在 `/etc/facet-center-collect.env`；服务器直连 GitHub/Docker Hub 不通，外网资源需本机下载后 scp 上传（代理走本机 Xray，白名单分流）
 
@@ -32,7 +32,7 @@ facet 是独立可用的客户端；facet-center 是配套的私有服务端，�
   └─ 中心后台「发版」→ repository_dispatch(release_publish)
                       → release.yml：构建 wheel + Windows 安装包（windows-latest job）
                         + 渲染签名情报账本 → 全部上传 GitHub Release
-门禁：发版前本机跑 tools/release/verify.py --center https://center.skillgo.cn
+门禁：发版前本机跑 tools/release/verify.py --center https://center.aifacet.cn
       --token <CENTER_ADMIN_TOKEN> 上报验证结果，状态「已验证」后后台才放行
 部署：服务器 deploy/deploy.sh 从 GitHub Release 拉取产物（经代理），客户端下个同步周期收到更新
 ```

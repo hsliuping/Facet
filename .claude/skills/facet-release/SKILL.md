@@ -76,7 +76,7 @@ Gitee 镜像说明：remote `gitee` 指向 https://gitee.com/hsliuping/Facet.git
 ```bash
 # 构建产物（本机）
 python -m build --wheel --outdir dist
-python tools/release/verify.py --center https://center.skillgo.cn \
+python tools/release/verify.py --center https://center.aifacet.cn \
     --token <CENTER_ADMIN_TOKEN> --skip-docker --skip-installer
 ```
 
