@@ -617,6 +617,12 @@ class Channel:
     # upstream stays the final judge.
     vision: bool | tuple[str, ...] | None = None
     vision_model: str = ""
+    # Reasoning-effort 转发（跨协议把 effort 档位映射为 openai 的
+    # reasoning_effort）的渠道级覆盖：
+    #   "reasoning_effort": true    → 强制注入（操作员担保上游接受该参数）
+    #   "reasoning_effort": false   → 永不注入（上游会拒收未知参数时用）
+    #   未设置                       → 自动：defaults 开关 + registry reasoning 判定
+    reasoning_effort: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -655,7 +661,7 @@ class Listen:
 class Defaults:
     cooldown_minutes: int = 300
     max_failover: int = 3
-    sticky_minutes: int = 30
+    sticky_minutes: int = 0
     max_cooldown_hours: int = 168
     timeout: int = 120
     # 流式请求的首字节上限（秒）：连接 + 响应头 + 第一块数据必须在这个窗口内
@@ -677,6 +683,20 @@ class Defaults:
     # 池；回退与直选共用同一套额度/预算/视觉过滤器。false 恢复严格同协议
     # 调度。
     cross_protocol_fallback: bool = True
+    # 跨协议转发 effort 档位：Claude Code 的 output_config.effort / Codex 的
+    # reasoning.effort 在调度到 openai 渠道时映射成 reasoning_effort 参数。
+    # 默认关闭：未配置的旧网关行为完全不变；开启后仍受模型 registry 门禁
+    # （只有 reasoning 模型注入），渠道可用 reasoning_effort: false 单独禁。
+    forward_reasoning_effort: bool = False
+    # 套餐余量后台刷新周期（小时，0 关闭）：PlanDrainRunner 每隔这么久拉一次
+    # 各订阅的 vendor 余量窗口（火山 AgentPlan/CodingPlan、OpenCode Go 等），
+    # 喂给 _refresh_billing_ranks 生成真实「剩余量÷剩余天数」烧量排序。
+    # 调度路径永远只读 TTL 缓存，不发起网络请求；拉取频率受 PLAN_TTL 去重。
+    plan_drain_hours: float = 1.0
+    # auto/free 别名是否参与「到期前烧量」排序：候选里有实测余量 >0 的到期
+    # 套餐渠道时，auto 链复用 exact 的 _billing_order（先烧快作废的额度）。
+    # false 恢复纯链序；free 别名候选全是免费渠道，排序组内同键、链序不变。
+    drain_auto_alias: bool = True
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
     maintenance_hours: int = 24  # 0 disables the daily self-maintenance sweep
@@ -1030,6 +1050,15 @@ def parse_config(raw: dict) -> Config:
     cross_protocol_fallback = d.get("cross_protocol_fallback", True)
     if not isinstance(cross_protocol_fallback, bool):
         raise ValueError("defaults.cross_protocol_fallback 必须是 true 或 false")
+    forward_reasoning_effort = d.get("forward_reasoning_effort", False)
+    if not isinstance(forward_reasoning_effort, bool):
+        raise ValueError("defaults.forward_reasoning_effort 必须是 true 或 false")
+    plan_drain_hours = float(d.get("plan_drain_hours", 1.0))
+    if plan_drain_hours < 0:
+        raise ValueError("defaults.plan_drain_hours 不能为负（0 表示关闭后台刷新）")
+    drain_auto_alias = d.get("drain_auto_alias", True)
+    if not isinstance(drain_auto_alias, bool):
+        raise ValueError("defaults.drain_auto_alias 必须是 true 或 false")
     preempt_quota = d.get("preempt_quota", True)
     if not isinstance(preempt_quota, bool):
         raise ValueError("defaults.preempt_quota 必须是 true 或 false")
@@ -1042,7 +1071,10 @@ def parse_config(raw: dict) -> Config:
     defaults = Defaults(
         cooldown_minutes=int(d.get("cooldown_minutes", 300)),
         max_failover=int(d.get("max_failover", 3)),
-        sticky_minutes=int(d.get("sticky_minutes", 30)),
+        # sticky_minutes 默认 0 = 关闭会话粘滞：每个请求都参与轮换/烧量排序，
+        # 负载均衡优先。想启用 prompt-cache 亲和（比如只想用一个渠道时）再
+        # 显式配置，如 "sticky_minutes": 30。
+        sticky_minutes=int(d.get("sticky_minutes", 0)),
         max_cooldown_hours=int(d.get("max_cooldown_hours", 168)),
         timeout=int(d.get("timeout", 120)),
         first_byte_timeout=int(d.get("first_byte_timeout", 10)),
@@ -1050,6 +1082,9 @@ def parse_config(raw: dict) -> Config:
         track_stream_usage=track_stream_usage,
         nonstream_via_stream=nonstream_via_stream,
         cross_protocol_fallback=cross_protocol_fallback,
+        forward_reasoning_effort=forward_reasoning_effort,
+        plan_drain_hours=plan_drain_hours,
+        drain_auto_alias=drain_auto_alias,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
         maintenance_hours=int(d.get("maintenance_hours", 24)),
@@ -1196,6 +1231,9 @@ def parse_config(raw: dict) -> Config:
         vision_model = str(item.get("vision_model") or "").strip()
         if vision_model and vision is False:
             raise ValueError(f"channel {name}：vision_model 与 vision: false 冲突")
+        reasoning_effort = item.get("reasoning_effort")
+        if reasoning_effort is not None and not isinstance(reasoning_effort, bool):
+            raise ValueError(f"channel {name}：reasoning_effort 必须是 true 或 false")
         channels.append(Channel(
             name=name,
             protocol=protocol,
@@ -1222,6 +1260,7 @@ def parse_config(raw: dict) -> Config:
             id=str(item.get("id") or "").strip(),
             vision=vision,
             vision_model=vision_model,
+            reasoning_effort=reasoning_effort,
         ))
     if not channels:
         raise ValueError("至少需要一个渠道")
@@ -1505,9 +1544,14 @@ class StateStore:
         # first; third slot is -remaining%/day for same-day tiebreaks), 1 =
         # monthly without a renewal date, 2 = free tier, 3 = pay-as-you-go.
         # Only explicit model requests consult this map; auto/free routing
-        # keeps the console chain order. Replaced wholesale on refresh, so a
-        # pick always sees one consistent snapshot.
+        # keeps the console chain order — unless drain (below) activates, in
+        # which case auto chains borrow the same ordering. Replaced wholesale
+        # on refresh, so a pick always sees one consistent snapshot.
         self.billing_ranks: dict[str, tuple[int, float, float]] = {}
+        # 渠道名 -> 剩余量比例÷剩余天数（vendor plan 窗口实测值，仅 >0 收录）。
+        # 与 billing_ranks 同批整体替换；auto/fallback 链调度据此判定「候选里
+        # 存在快到期且有余量的套餐」，命中才借用 _billing_order（drain 模式）。
+        self.drain_ranks: dict[str, float] = {}
         # 请求模型名 -> {"channel", "wire", "base_url", "since"}：embeddings
         # 向量的语义空间由（模型, 服务商）决定，绑定一旦建立就只允许同一组合
         # 继续服务；解析结果变了必须显式重绑（X-Embedding-Rebuild / 控制台），
@@ -1632,8 +1676,17 @@ class StateStore:
         return name
 
     def bind_session(self, session_id: str | None, name: str, now: float) -> None:
-        if session_id:
-            self.sessions[session_id] = (name, now + self.config.defaults.sticky_minutes * 60)
+        # sticky_minutes <= 0 表示关闭会话粘滞：不建绑定，每个请求都参与
+        # 轮换/烧量排序（负载均衡优先，缓存亲和只是可选收益）。> 0 时为绝对
+        # 过期不续期：只在「没有绑定」或「换了渠道」时重置计时，活跃长会话
+        # 也不得永久钉死一个渠道。
+        minutes = self.config.defaults.sticky_minutes
+        if minutes <= 0:
+            return
+        bound = self.sessions.get(session_id)
+        if bound and bound[0] == name:
+            return
+        self.sessions[session_id] = (name, now + minutes * 60)
 
     def _rotate_tier(self, protocol: str, route: Route, ordered: list[str]) -> list[str]:
         """Round-robin the starting point among a route's top-priority tier.
@@ -1890,9 +1943,19 @@ class StateStore:
                 # aliases (auto/free) keep the chain-order strategies below.
                 result = self._billing_order(exact, sticky)
             else:
-                result = (self._weighted_order(scheduled, sticky, now)
-                          if strategy == "weighted"
-                          else self._by_score(scheduled, sticky))
+                if (self.config.defaults.drain_auto_alias
+                        and self._drain_active(scheduled)):
+                    # 套餐快到期且实测有余量：auto 链也先烧将作废的额度
+                    # （复用 exact 的排序语义，含 sticky 钉住与坏对沉底）；
+                    # weighted 策略下同组内退回 _rank 二级排序。
+                    result = self._billing_order(
+                        scheduled, sticky,
+                        tiebreak=None if strategy != "weighted"
+                        else lambda pair: -self._rank(pair[0], pair[1], now))
+                else:
+                    result = (self._weighted_order(scheduled, sticky, now)
+                              if strategy == "weighted"
+                              else self._by_score(scheduled, sticky))
             self._log_pick(protocol, route, model, decision, sticky,
                            skipped, strategy, result)
             self._debug_detail(protocol, route, ordered, detail, result)
@@ -1921,8 +1984,17 @@ class StateStore:
         bad.sort(key=lambda pair: -self.score(pair[0].name, pair[1]))
         return pairs[:head] + healthy + bad
 
+    def _drain_active(self, pairs: list[tuple[Channel, str]]) -> bool:
+        """候选里是否存在带真实余量的到期套餐（App._refresh_billing_ranks 喂数）。
+
+        drain_ranks 只收录 vendor 窗口实测 >0 的套餐渠道：命中才让 auto/fallback
+        链借用 _billing_order（先烧快作废的额度），无数据时保持纯链序。
+        """
+        return any(self.drain_ranks.get(pair[0].name, 0.0) > 0.0 for pair in pairs)
+
     def _billing_order(self, pairs: list[tuple[Channel, str]],
-                       sticky: str | None) -> list[tuple[Channel, str]]:
+                       sticky: str | None,
+                       tiebreak=None) -> list[tuple[Channel, str]]:
         """Explicit model requests drain expiring quota before paying cash.
 
         Ranks come from App._refresh_billing_ranks: monthly plans first
@@ -1935,7 +2007,8 @@ class StateStore:
         pair key wins, the channel key is the fallback. Known-bad pairs
         still sink behind healthy ones, and the sticky session channel
         stays pinned. The sort is stable, so equal ranks keep the console
-        chain order.
+        chain order — `tiebreak` (auto chains in drain mode pass -_rank)
+        refines same-rank ordering without displacing it.
         """
         if len(pairs) < 2:
             return pairs
@@ -1948,14 +2021,19 @@ class StateStore:
             if pair_key in self.billing_ranks:
                 return self.billing_ranks[pair_key]
             return self.billing_ranks.get(channel.name, (3, 0.0, 0.0))
+
+        def sort_key(pair):
+            # tiebreak 为 None 时返回空元组：排序键形状一致，行为与纯 rank 不变。
+            extra = tiebreak(pair) if tiebreak else ()
+            return (rank(pair), extra)
         healthy, bad = [], []
         for pair in body:
             if self.score(pair[0].name, pair[1]) <= DEMOTE_SCORE:
                 bad.append(pair)
             else:
                 healthy.append(pair)
-        healthy.sort(key=rank)
-        bad.sort(key=lambda pair: (-self.score(pair[0].name, pair[1]), rank(pair)))
+        healthy.sort(key=sort_key)
+        bad.sort(key=lambda pair: (-self.score(pair[0].name, pair[1]), sort_key(pair)))
         return pairs[:head] + healthy + bad
 
     # Weighted-strategy rank weights: stability score dominates, the 24h

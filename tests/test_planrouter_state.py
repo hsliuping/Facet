@@ -32,8 +32,10 @@ def rotation_config() -> dict:
     return {
         "listen": {"host": "127.0.0.1", "port": 0},
         # 本文件测的是轮转/粘性/快照机制，pick 的模型名只是载体：
-        # 显式开启 fallback_unknown 保持旧行为，避免依赖已翻转的默认值。
+        # 显式开启 fallback_unknown 保持旧行为，避免依赖已翻转的默认值；
+        # sticky_minutes 显式开启以覆盖粘滞语义（默认 0 = 关闭，另测）。
         "models": {"fallback_unknown": True},
+        "defaults": {"sticky_minutes": 30},
         "channels": [
             {"name": "a", "protocol": "openai", "base_url": "http://127.0.0.1:9201",
              "models": {"auto": "model-a"}},

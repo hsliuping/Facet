@@ -42,7 +42,8 @@ from . import benchmarks as bench_mod
 from .audit import RequestLog
 from .completions import CompletionsAdapter
 from .completions import to_chat_request as legacy_to_chat_request
-from .convert import convert_request, convert_response, inject_system, stream_converter
+from .convert import (EFFORT_TO_OPENAI, convert_request, convert_response,
+                      effort_from_anthropic, inject_system, stream_converter)
 from .core import (
     ANTHROPIC, AUTO_MODEL, FREE_RESERVE_DEFAULT_TOKENS,
     FREE_RESERVE_TOKENS, OPENAI,
@@ -379,6 +380,11 @@ def _rid() -> str:
     return secrets.token_hex(4)
 
 
+def _remaining_days(stamp: datetime) -> int:
+    """Days until a subscription expires, counting today as one."""
+    return max((stamp.date() - datetime.now().date()).days, 0) + 1
+
+
 def _burn_ratio(record: dict, stamp: datetime) -> float:
     """Remaining quota fraction per remaining day of one subscription.
 
@@ -396,8 +402,45 @@ def _burn_ratio(record: dict, stamp: datetime) -> float:
     if limit <= 0:
         return 0.0
     remaining = max(0.0, min(1.0, (limit - used) / limit))
-    days = max((stamp.date() - datetime.now().date()).days, 0) + 1
-    return remaining / days
+    return remaining / _remaining_days(stamp)
+
+
+def _plan_window_remaining(plan: dict) -> float:
+    """真实剩余量比例 [0,1]，取自 vendor plan 快照的余量窗口。
+
+    各 vendor 的窗口形态不齐：火山 AgentPlan 给绝对值（quota/used），
+    CodingPlan / OpenCode Go 只给 percent（**已用**百分比，剩余要反向）。
+    窗口选择优先 monthly（套餐按月计），没有时取 reset_ts 最晚的窗口
+    （≈最长周期，避免拿 five_hour 的瞬时余量代表整月）。两种字段都缺的
+    窗口跳过；全不可用返回 0.0 —— 调用方回退到手工记账 _burn_ratio。
+    """
+    windows = [w for w in (plan.get("windows") or [])
+               if isinstance(w, dict)]
+    scored: list[tuple[float, float]] = []  # (优先级键, 剩余率)
+    for window in windows:
+        quota, used = window.get("quota"), window.get("used")
+        percent = window.get("percent")
+        remaining = None
+        if (isinstance(quota, (int, float)) and isinstance(used, (int, float))
+                and quota > 0):
+            # 绝对窗口：quota-used 为剩余，clamp 到 [0,1]（超用按 0）。
+            remaining = max(0.0, min(1.0, (quota - used) / quota))
+        elif isinstance(percent, (int, float)):
+            # percent 是已用百分比：反向取剩余；>100（超卖/限流异常）按 0。
+            remaining = max(0.0, min(1.0, (100.0 - percent) / 100.0))
+        if remaining is None:
+            continue
+        try:
+            reset = float(window.get("reset_ts") or -1)
+        except (TypeError, ValueError):
+            reset = -1.0
+        # monthly 优先；同优先级内 reset_ts 越晚周期越长，取其一代表。
+        scored.append((0.0 if str(window.get("level") or "") == "monthly"
+                       else 1.0, -reset, remaining))
+    if not scored:
+        return 0.0
+    scored.sort(key=lambda item: (item[0], item[1]))
+    return scored[0][2]
 
 
 def _quota_at_epoch(at: str) -> float | None:
@@ -780,6 +823,12 @@ def merge_secrets(new_raw: dict, old_raw: dict) -> dict:
         for field in ("provider", "mode"):
             if not channel.get(field) and prev.get(field):
                 channel[field] = prev[field]
+        # reasoning_effort 同理（渠道编辑器是白名单组装，不带这个字段）；
+        # 判空必须用 is None 而非 falsy —— false 是合法值（显式禁注入），
+        # 缺席才继承，写过的 false 不能被编辑器保存洗掉。
+        if channel.get("reasoning_effort") is None \
+                and prev.get("reasoning_effort") is not None:
+            channel["reasoning_effort"] = prev["reasoning_effort"]
         # Channel-bound management creds (channel = account) follow the same
         # masked-inheritance rules as the vendor-level slot.
         creds = channel.get("creds")
@@ -1092,6 +1141,26 @@ class CatalogRefresher(ScheduledTask):
         if failed:
             return f"{len(results)} 个渠道，{failed} 个失败"
         return f"{len(results)} 个渠道全部刷新"
+
+
+class PlanDrainRunner(ScheduledTask):
+    """Scheduled plan-quota sweep for the drain ordering (套餐到期前烧量).
+
+    Pulls every subscription's vendor plan usage (TTL 300s cached per
+    creds) and refreshes billing/drain ranks, so auto chains keep ordering
+    channels by real remaining quota per remaining day without ever
+    blocking a request on a management-plane call. Runs once shortly after
+    startup, then every defaults.plan_drain_hours (0 disables).
+    """
+
+    key = "plan_drain"
+    label = "套餐余量调度"
+    description = "拉取各订阅 vendor 余量窗口，刷新到期前烧量排序（drain ranks）"
+    hours_key = "plan_drain_hours"
+    FIRST_DELAY = 90.0
+
+    def run_once(self) -> str:
+        return self.app.refresh_plan_drain()
 
 
 class MaintenanceRunner(ScheduledTask):
@@ -1481,6 +1550,27 @@ def vision_gate(candidates, capabilities) -> tuple[list, list]:
     return kept, skipped
 
 
+def reasoning_gate(channel, wire: str, defaults_on: bool) -> bool:
+    """effort 档位是否允许注入为该渠道的 reasoning_effort 参数。
+
+    渠道显式标记是操作员的最终决定；未标记时跟随 defaults 开关加
+    registry 判定 —— registry 的 reasoning bool 表示「模型会思考」，
+    会思考的模型其 API 几乎总接受 reasoning_effort（接受即生效，忽略
+    即无损），不思考的模型（deepseek-v3、gpt-4o）发了反而可能 400。
+    registry 不认识的名字一律不注入：宁可少一次档位也不要一次 400。
+    """
+    if channel.reasoning_effort is not None:
+        return channel.reasoning_effort
+    if not defaults_on:
+        return False
+    facts = facts_mod.snapshot()
+    if not facts.available:
+        return False
+    key = facts.resolve(wire)
+    rec = facts.record(key) if key else {}
+    return rec.get("reasoning") is True
+
+
 class App:
     def __init__(
         self,
@@ -1648,6 +1738,7 @@ class App:
         self.catalog_refresher: CatalogRefresher | None = None
         self.maintenance_runner: "MaintenanceRunner | None" = None
         self.free_align_runner: "FreeAlignRunner | None" = None
+        self.plan_drain_runner: "PlanDrainRunner | None" = None
         self.free_verify_runner: "FreeVerifyRunner | None" = None
         self.capability_verify_runner: "CapabilityVerifyRunner | None" = None
         self.watch_runner: "WatchRunner | None" = None
@@ -1731,6 +1822,7 @@ class App:
         self.catalog_refresher = CatalogRefresher(self)
         self.maintenance_runner = MaintenanceRunner(self)
         self.free_align_runner = FreeAlignRunner(self)
+        self.plan_drain_runner = PlanDrainRunner(self)
         self.free_verify_runner = FreeVerifyRunner(self)
         self.capability_verify_runner = CapabilityVerifyRunner(self)
         self.watch_runner = WatchRunner(self)
@@ -1742,6 +1834,8 @@ class App:
             self.maintenance_runner.start()
         if self.config.defaults.free_align_hours:
             self.free_align_runner.start()
+        if self.config.defaults.plan_drain_hours:
+            self.plan_drain_runner.start()
         if self.config.defaults.free_verify_hours:
             self.free_verify_runner.start()
         if self.config.defaults.capability_hours:
@@ -1763,6 +1857,8 @@ class App:
             self.maintenance_runner.stop()
         if self.free_align_runner:
             self.free_align_runner.stop()
+        if self.plan_drain_runner:
+            self.plan_drain_runner.stop()
         if self.free_verify_runner:
             self.free_verify_runner.stop()
         if self.capability_verify_runner:
@@ -2051,7 +2147,8 @@ class App:
         sk = str(creds.get(ark_quota.SK_ENV) or "")
         return kind, ak, sk
 
-    def _cached_vendor(self, cache_key: str, fetch) -> dict:
+    def _cached_vendor(self, cache_key: str, fetch,
+                       inline: bool = True) -> dict | None:
         """TTL-cached vendor snapshot, shared by plans and channel usage.
 
         ``fetch`` takes no arguments and returns the snapshot dict. A failure
@@ -2063,7 +2160,9 @@ class App:
         and refreshed on a background thread — only a key with no snapshot
         at all (first run, new creds) or one shadowed by an error still
         fetches inline, because those callers want the authoritative answer
-        in this very response.
+        in this very response. ``inline=False`` turns the no-snapshot case
+        into a plain None instead: the routing-path peek must never block on
+        a management-plane call (PlanDrainRunner warms the cache instead).
         """
         submitted = False
         with self._plan_lock:
@@ -2097,6 +2196,10 @@ class App:
             if entry.get("error"):
                 out["error"] = entry["error"]
             return out
+        if not inline:
+            # 只读窥视：缓存完全冷（从没拉过）时不阻塞调度路径——宁可这一轮
+            # 排序退化到链序，也不在 pick 的调用栈里等一次管理面请求。
+            return None
         try:
             plan = fetch()
         except Exception as exc:
@@ -2137,6 +2240,23 @@ class App:
                                             "ts": time.time()}
         self._save_vendor_quota()
 
+    def _plan_fetcher(self, kind: str, ak: str, sk: str):
+        """vendor plan fetcher closure for one (kind, ak, sk) triple."""
+        if kind == "opencode":
+            return lambda: opencode_quota.fetch_go_plan(ak)
+        if kind == "zhipu":
+            return lambda: zhipu_quota.fetch_coding_plan(ak)
+        if kind == "bailian":
+            return bailian_quota.fetch_token_plan
+        if kind == "hunyuan":
+            return lambda: hunyuan_quota.fetch_token_plan(ak, sk)
+        ark_fetch = (ark_quota.fetch_agent_plan if kind == "agent"
+                     else ark_quota.fetch_coding_plan)
+        return lambda: ark_fetch(ak, sk)
+
+    def _plan_cache_key(self, kind: str, ak: str, sk: str) -> str:
+        return f"{kind}:{hashlib.sha1(f'{ak}:{sk}'.encode()).hexdigest()[:12]}"
+
     def plan_for(self, record: dict) -> dict | None:
         """Vendor plan usage for one subscription row, TTL-cached per creds.
 
@@ -2150,20 +2270,23 @@ class App:
         kind, ak, sk = self._plan_creds_for(record)
         if not ak or (kind not in ("opencode", "zhipu", "bailian") and not sk):
             return None
-        if kind == "opencode":
-            fetch = lambda: opencode_quota.fetch_go_plan(ak)
-        elif kind == "zhipu":
-            fetch = lambda: zhipu_quota.fetch_coding_plan(ak)
-        elif kind == "bailian":
-            fetch = bailian_quota.fetch_token_plan
-        elif kind == "hunyuan":
-            fetch = lambda: hunyuan_quota.fetch_token_plan(ak, sk)
-        else:
-            ark_fetch = (ark_quota.fetch_agent_plan if kind == "agent"
-                         else ark_quota.fetch_coding_plan)
-            fetch = lambda: ark_fetch(ak, sk)
-        key = f"{kind}:{hashlib.sha1(f'{ak}:{sk}'.encode()).hexdigest()[:12]}"
-        return self._cached_vendor(key, fetch)
+        fetch = self._plan_fetcher(kind, ak, sk)
+        return self._cached_vendor(self._plan_cache_key(kind, ak, sk), fetch)
+
+    def _peek_vendor_plan(self, record: dict) -> dict | None:
+        """调度路径的只读窥视：有缓存快照给快照，没有绝不发起网络请求。
+
+        plan_for 会内联拉取（控制台/后台 sweep 用），本方法只看 TTL 缓存——
+        _refresh_billing_ranks 在启动与每次配置变更时都会跑，内联拉取会把
+        网络阻塞带进这些同步路径。无凭据（kind 为空）同样返回 None。
+        """
+        kind, ak, sk = self._plan_creds_for(record)
+        if not kind or not ak or (kind not in ("opencode", "zhipu", "bailian")
+                                  and not sk):
+            return None
+        fetch = self._plan_fetcher(kind, ak, sk)
+        return self._cached_vendor(self._plan_cache_key(kind, ak, sk), fetch,
+                                   inline=False)
 
     def channel_usage(self, channel) -> dict | None:
         """Pay-as-you-go usage for one channel key (OpenRouter, DeepSeek).
@@ -2316,6 +2439,9 @@ class App:
                 level = str(window.get("level") or "plan")
         if best <= 0.0:
             return 0.0, ""
+        # 套餐窗口刚确认烧尽（剩余率→0）：此刻快照必然新鲜，顺手刷新
+        # ranks——烧尽的渠道立即退出 drain 优先，不用等下一次 sweep。
+        self._refresh_billing_ranks()
         return min(best, PLAN_RESET_CAP_HOURS * 3600.0), f"plan_{level}_exhausted"
 
     def _disable_account_channel(self, channel, detail: str) -> bool:
@@ -2917,15 +3043,25 @@ class App:
         free-tier channels, then pay-as-you-go. Plans sharing an expiry day
         tiebreak on remaining quota per remaining day (the plan most at risk
         of going unused drains first). Internal aliases (auto/free) ignore
-        this map and keep the console chain order.
+        this map and keep the console chain order — unless the same-name
+        channel also lands in drain_ranks (below), in which case auto chains
+        borrow this ordering to burn lapsing quota first.
 
         Non-plan channels additionally get per-wire entries keyed
         "channel|wire": freeness can live on the wire id (see model_tier) —
         an OpenRouter ":free" model stays in the free group while its paid
         siblings rank pay-as-you-go, and a manual tiers entry flips either
         way. The router resolves the pair key first, then the channel key.
+
+        The burn value prefers the vendor plan window's real remaining quota
+        (read via _peek_vendor_plan — cache peek only, never a network call);
+        the manual quota_limit/quota_used accounting (_burn_ratio) is the
+        fallback when no snapshot is available. drain_ranks keeps only
+        channels whose chosen plan actually holds remaining quota, so the
+        auto-chain drain gate stays off until real data exists.
         """
         ranks: dict[str, tuple[int, float, float]] = {}
+        drain: dict[str, float] = {}
         for channel in self.config.channels:
             line = channel.business_line or channel.mode
             monthly = line in ("coding", "agent")
@@ -2947,7 +3083,16 @@ class App:
                 except ValueError:
                     continue  # undated plan: still monthly, just no deadline
                 when = stamp.timestamp()
-                ratio = _burn_ratio(record, stamp)
+                # vendor 窗口真实余量优先，手工记账回退；两者皆缺为 0。
+                plan = self._peek_vendor_plan(record) or {}
+                vendor_burn = 0.0
+                if plan and not plan.get("error"):
+                    remaining = _plan_window_remaining(plan)
+                    if remaining > 0:
+                        vendor_burn = remaining / _remaining_days(stamp)
+                ratio = vendor_burn if vendor_burn > 0 else _burn_ratio(record, stamp)
+                if ratio > 0:
+                    drain[channel.name] = max(drain.get(channel.name, 0.0), ratio)
                 # Earliest expiry wins; on a tie the fuller plan does.
                 if when < expiry or (when == expiry and ratio > burn):
                     expiry, burn = when, ratio
@@ -2965,6 +3110,26 @@ class App:
                 ranks[f"{channel.name}|{wire}"] = ((2, 0.0, 0.0) if free
                                                    else (3, 0.0, 0.0))
         self.store.billing_ranks = ranks
+        self.store.drain_ranks = drain
+
+    def refresh_plan_drain(self) -> str:
+        """PlanDrainRunner 的执行体：拉全量套餐余量，刷新烧量排序。
+
+        plan_for 是权威路径（缓存冷时内联拉取，TTL 300s 内去重）；每条
+        订阅各拉一次后统一刷新 ranks。返回一行摘要供任务列表展示。
+        """
+        rows = [r for r in self.subscriptions if r.get("channels")]
+        if not rows:
+            return "没有绑定渠道的订阅"
+        failed = 0
+        for record in rows:
+            plan = self.plan_for(record)
+            if plan is None or plan.get("error"):
+                failed += 1
+        self._refresh_billing_ranks()
+        if failed:
+            return f"刷新 {len(rows)} 个套餐余量，{failed} 个拉取失败（用上次快照）"
+        return f"刷新 {len(rows)} 个套餐余量"
 
     def save_subscriptions(self, raw) -> list[dict]:
         settings = self.subscription_settings
@@ -4941,7 +5106,8 @@ class App:
     def tasks_payload(self) -> dict:
         """The console's task list: cycle, latest outcome and next run."""
         runners = (self.catalog_refresher, self.maintenance_runner,
-                   self.free_align_runner, self.free_verify_runner,
+                   self.free_align_runner, self.plan_drain_runner,
+                   self.free_verify_runner,
                    self.capability_verify_runner,
                    self.watch_runner, self.modelscope_checkin_runner,
                    self.benchmark_refresh_runner)
@@ -7756,12 +7922,23 @@ class App:
             return
         requested_model = str(body.get("model") or "").strip() or AUTO_MODEL
         adapter = None
+        effort_intent: str | None = None
         if responses:
+            # Codex 的 reasoning.effort 档位意图：整对象不透传（含 summary
+            # 等私有键），只拆 effort 走门禁注入；响应侧回显同一档位。
+            reasoning_cfg = body.get("reasoning")
+            raw_effort = (reasoning_cfg.get("effort")
+                          if isinstance(reasoning_cfg, dict) else None)
+            if raw_effort:
+                effort_intent = str(raw_effort)
             body = to_chat_request(body)
-            adapter = ResponsesAdapter(requested_model, bool(body.get("stream")))
+            adapter = ResponsesAdapter(requested_model, bool(body.get("stream")),
+                                       effort=effort_intent)
         elif legacy:
             body = legacy_to_chat_request(body)
             adapter = CompletionsAdapter(requested_model, bool(body.get("stream")))
+        elif protocol == ANTHROPIC:
+            effort_intent = effort_from_anthropic(body)
         model = str(body.get("model") or "").strip() or AUTO_MODEL
         _log_inbound_shape(body, len(raw))
         metadata = body.get("metadata")
@@ -7793,6 +7970,8 @@ class App:
             "sticky": bool(session),
             "rid": _rid(),
         }
+        if effort_intent:
+            log_base["effort"] = effort_intent
         # 跨协议回退（Defaults.cross_protocol_fallback，默认开）：本协议选
         # 不出可用渠道时，改用另一协议的同名路由链再选一次；协议转换在渠道
         # 边界由 _forward 现场完成（convert.py）。Claude Code 这类只讲
@@ -7956,6 +8135,8 @@ class App:
 
                 handoff = sticky is not None and sticky != channel.name
                 delivery: dict = {"adapter": adapter} if adapter else {}
+                if effort_intent:
+                    delivery["effort"] = effort_intent
                 started = time.perf_counter()
                 error = self._forward(h, protocol, channel, wire, body, attempt,
                                       handoff, audit, delivery)
@@ -8041,7 +8222,11 @@ class App:
     # --------------------------------------------------------------- upstream
     def _forward(self, h, protocol, channel, wire, body, attempt, handoff,
                  audit=None, delivery=None):
-        """Relay one attempt. Return None on success, else (status, reason, seconds)."""
+        """Relay one attempt. Return None on success, else (status, reason, seconds).
+
+        delivery["effort"]（可选）是 Responses 桥接提取的 reasoning.effort
+        档位意图；anthropic 协议的 output_config.effort 在本函数内直接从
+        body 提取。两者走同一条 reasoning_gate 门禁。"""
         audit = audit or {}
         if delivery is None:
             delivery = {}
@@ -8057,6 +8242,20 @@ class App:
             wire_proto = channel.protocol
             if wire_proto != protocol:
                 payload = convert_request(payload, protocol, wire_proto)
+            # effort 档位 → reasoning_effort：跨协议转发到 openai 渠道时，
+            # 把客户端的思考档位意图注入为上游参数。output_config/thinking
+            # 不在转换白名单里，所以 output_config 只存在于原始 body 上；
+            # 同协议直发的 reasoning_effort 是客户端自己写的，不在这里动。
+            if wire_proto == OPENAI:
+                intent = (delivery or {}).get("effort")
+                if intent is None and protocol == ANTHROPIC:
+                    intent = effort_from_anthropic(body)
+                if intent is not None:
+                    mapped = EFFORT_TO_OPENAI.get(str(intent).lower())
+                    if mapped and reasoning_gate(
+                            channel, wire,
+                            self.config.defaults.forward_reasoning_effort):
+                        payload["reasoning_effort"] = mapped
             # 非流式客户端 → 上游流式聚合：非流式时上游把整段生成完才回响应
             # 头，挂死的免费渠道只能等满 channel.timeout（60~120s）。改以流
             # 式调上游，首字节判死即可生效，聚合回非流式 JSON，客户端无感知。

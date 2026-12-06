@@ -16,12 +16,15 @@ from urllib.error import HTTPError
 from facet.gateway.core import (OPENAI, FREE_CHANNEL_MACRO, StateStore,
                              body_has_vision, channel_takes_images,
                              load_config, open_with_proxy, parse_cooldown,
-                             vision_wire, wire_model)
+                             parse_config, vision_wire, wire_model)
 from facet.gateway.keys import KeyStore, normalize_limits
-from facet.gateway.server import App, HealthProber
+from facet.gateway.server import App, HealthProber, merge_secrets
 
 BASE = {
     "listen": {"host": "127.0.0.1", "port": 8787},
+    # sticky_minutes 显式开启：本文件覆盖粘滞/轮换语义，默认 0 的行为在
+    # test_planrouter_billing 的 test_sticky_disabled_by_default 里锚定。
+    "defaults": {"sticky_minutes": 30},
     "channels": [
         {
             "name": "plan-a", "protocol": "openai", "base_url": "http://127.0.0.1:9001",
@@ -307,6 +310,21 @@ class RoutingTests(unittest.TestCase):
         self.store.bind_session("old", "plan-b", self.now - 3600)
         self.assertIsNone(self.store.session_channel("old", self.now))
 
+    def test_sticky_session_does_not_renew(self):
+        # 绝对过期：同一渠道反复成功也不延长绑定，30 分钟后让会话重新参与
+        # 轮换（活跃长会话不得永久钉死一个渠道）。
+        self.store.bind_session("s", "plan-b", self.now)
+        self.store.bind_session("s", "plan-b", self.now + 1200)  # 窗口内再命中
+        self.assertEqual(self.store.session_channel("s", self.now + 1799), "plan-b")
+        self.assertIsNone(self.store.session_channel("s", self.now + 1801))
+
+    def test_sticky_session_rebind_resets_window(self):
+        # 换渠道（failover/烧量切换）重新起算窗口，新渠道保住完整缓存亲和期。
+        self.store.bind_session("s", "plan-b", self.now)
+        self.store.bind_session("s", "plan-a", self.now + 1200)
+        self.assertEqual(self.store.session_channel("s", self.now + 2999), "plan-a")
+        self.assertIsNone(self.store.session_channel("s", self.now + 3001))
+
     def test_cheap_route_and_model_filter(self):
         candidates, _ = self.store.pick(OPENAI, "cheap", "auto", None, self.now)
         self.assertEqual([c.name for c, _ in candidates], ["free", "plan-b"])
@@ -402,7 +420,7 @@ class WeightedOrderTests(unittest.TestCase):
     """lb_strategy="weighted": score-ranked candidates, chain order for ties."""
 
     def setUp(self):
-        data = {**BASE, "defaults": {"lb_strategy": "weighted"}}
+        data = {**BASE, "defaults": {**BASE["defaults"], "lb_strategy": "weighted"}}
         self.cfg = load_config(write_config(data))
         self.store = StateStore(self.cfg)
         self.now = time.time()
@@ -723,6 +741,58 @@ class VisionRoutingTests(unittest.TestCase):
         data["channels"][0]["vision_model"] = "vl"
         with self.assertRaisesRegex(ValueError, "冲突"):
             load_config(write_config(data))
+
+
+class ReasoningEffortConfigTests(unittest.TestCase):
+    """forward_reasoning_effort / channel.reasoning_effort 的解析与校验。"""
+
+    def test_defaults_flag_parses_and_defaults_off(self):
+        self.assertFalse(parse_config(BASE).defaults.forward_reasoning_effort)
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        self.assertTrue(parse_config(data).defaults.forward_reasoning_effort)
+
+    def test_defaults_flag_must_be_bool(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": "on"}
+        with self.assertRaisesRegex(ValueError, "forward_reasoning_effort"):
+            parse_config(data)
+
+    def test_channel_three_state_parses(self):
+        data = json.loads(json.dumps(BASE))
+        data["channels"][0]["reasoning_effort"] = True
+        data["channels"][1]["reasoning_effort"] = False
+        cfg = parse_config(data)
+        self.assertIs(cfg.channel("plan-a").reasoning_effort, True)
+        self.assertIs(cfg.channel("plan-b").reasoning_effort, False)
+        self.assertIsNone(cfg.channel("free").reasoning_effort)  # 缺省 = 自动
+
+    def test_channel_value_must_be_bool(self):
+        data = json.loads(json.dumps(BASE))
+        data["channels"][0]["reasoning_effort"] = "auto"
+        with self.assertRaisesRegex(ValueError, "reasoning_effort"):
+            parse_config(data)
+
+
+class MergeSecretsTests(unittest.TestCase):
+    """UI 编辑器按白名单组装渠道对象提交；手写的未知字段必须继承。"""
+
+    def test_reasoning_effort_false_survives_editor_save(self):
+        old = {"channels": [{"name": "plan-a", "base_url": "http://x",
+                             "reasoning_effort": False,
+                             "api_key": "sk-old"}]}
+        # 编辑器提交对象不带 reasoning_effort（白名单组装），也不带 key
+        new = {"channels": [{"name": "plan-a", "base_url": "http://y"}]}
+        merged = merge_secrets(new, old)["channels"][0]
+        self.assertIs(merged["reasoning_effort"], False)  # false 不会被误当缺席
+        self.assertEqual(merged["base_url"], "http://y")
+        self.assertEqual(merged["api_key"], "sk-old")
+
+    def test_absent_reasoning_effort_stays_absent(self):
+        old = {"channels": [{"name": "plan-a", "base_url": "http://x"}]}
+        new = {"channels": [{"name": "plan-a", "base_url": "http://y"}]}
+        merged = merge_secrets(new, old)["channels"][0]
+        self.assertNotIn("reasoning_effort", merged)
 
 
 class EmbeddingRoutingTests(unittest.TestCase):
