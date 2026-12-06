@@ -81,7 +81,7 @@ def update_guidance(kind: str, latest: str) -> tuple[str, str]:
     return (f"当前为 Linux：运行 `pip install -U facet-models=={latest}` 后重启服务"
             "（源码部署则 git pull 后重装）。", "查看发布页")
 
-DEFAULT_URL = "https://center.skillgo.cn"
+DEFAULT_URL = "https://center.aifacet.cn"
 # T0.1 登记的项目公钥（Ed25519 SPKI DER base64）；自建中心换成自己的即可。
 DEFAULT_PUBLIC_KEY = "MCowBQYDK2VwAyEA9t6kEpGgIvqNuFYqesO1gpN9miM51hxf6lzOn9LRjik="
 
