@@ -8,7 +8,7 @@ ARG BASE_IMAGE=python:3.12-slim
 # DSH (DeepSeek Harness) is a Node CLI the console spawns; it ships inside the
 # image so the browser entry works without a host-side npm install. Offline
 # builds can point NODE_IMAGE at a locally cached node:22-slim.
-ARG NODE_IMAGE=docker.m.daocloud.io/library/node:22-slim
+ARG NODE_IMAGE=node:22-slim
 ARG DSH_VERSION=0.2.2-rc.1
 # Bailian CLI (`bl`) that the free-align sweep shells out to for
 # `bl usage free`. Its console endpoints accept a token exchanged from the

@@ -14,7 +14,11 @@ reports
 .env
 *.tmp
 
-# Local runtime data must never be baked into an image.
+# Local runtime data must never be baked into an image. ./data is bind-mounted
+# at /data by compose; excluding the whole directory also keeps hundreds of MB
+# of logs/browser caches out of the build context and avoids invalidating the
+# COPY layer on every gateway write.
+/data
 router.json
 router.state.json
 usage.json

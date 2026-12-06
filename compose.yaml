@@ -3,6 +3,9 @@ name: facet
 x-build: &build
   context: .
   dockerfile: Dockerfile
+  # 本地已有基础镜像时直接使用，不主动拉取更新；需要升级时显式
+  # `docker compose build --pull` 或先 `docker pull` 对应基础镜像。
+  pull: false
 
 services:
   # Fake upstream so `docker compose up` can exercise the whole gateway without
