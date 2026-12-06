@@ -25,6 +25,8 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
+import zipfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -36,6 +38,161 @@ PORT_IN_USE = re.compile(r"EADDRINUSE.*:(\d+)")
 LOG_LINES = 80
 START_TIMEOUT = 90.0
 DEFAULT_BASE_URL = "http://127.0.0.1:8787"
+
+# —— 按需安装（1.2.0 起：安装包不再捆绑 node + dsh）——
+# 版本与 docker/Dockerfile 的 DSH_VERSION/NODE_VERSION、macOS install.sh
+# 的对应常量保持一致，三处改动需同步。
+DSH_INSTALL_VERSION = "0.2.2-rc.1"
+NODE_INSTALL_VERSION = "22.23.5"
+# 下载源：npmmirror 在国内稳定，nodejs.org 官方源兜底；失败提示手动路径。
+_NODE_URLS = [
+    (f"https://registry.npmmirror.com/-/binary/node/v{NODE_INSTALL_VERSION}"
+     f"/node-v{NODE_INSTALL_VERSION}-win-x64.zip"),
+    (f"https://nodejs.org/dist/v{NODE_INSTALL_VERSION}"
+     f"/node-v{NODE_INSTALL_VERSION}-win-x64.zip"),
+]
+DOWNLOAD_TIMEOUT = 600.0
+# npm 包源：npmmirror 国内镜像优先，npmjs.org 官方源兜底。npm install 不指定
+# registry 时会直连官方源，国内常常超时——与 node 二进制下载同一个理由。
+_NPM_REGISTRIES = [
+    "https://registry.npmmirror.com",
+    "https://registry.npmjs.org",
+]
+
+
+def registry_name(registry: str) -> str:
+    """把 registry URL 转成给用户看的短名（进度文案用）。"""
+    return "npmmirror" if "npmmirror" in registry else "npmjs.org"
+
+
+def log_npm_failure(registry: str, result) -> None:
+    """记录一次失败的 registry 尝试（调试用，不影响控制流）。"""
+    try:
+        _install_state["detail"] = (
+            f"{registry_name(registry)} 失败，换下一个源重试")
+    except Exception:
+        pass
+
+
+_INSTALL_LOCK = threading.Lock()
+# 下载 opener 缓存：None 表示尚未探测。
+_download_opener = None
+
+
+def _windows_system_proxy() -> str:
+    """读取 Windows 用户代理设置；PAC 里也尝试提取显式 PROXY。
+
+    urllib 只认 HTTP(S)_PROXY 环境变量，不会执行系统 PAC 脚本。国内机器
+    常见配置是「PAC + 本地代理端口」，直连会出现 DNS 失败或假 404，
+    所以这里主动从注册表/PAC 文本里找出可用代理。
+    """
+    if sys.platform != "win32":
+        return ""
+    try:
+        import winreg
+        with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
+            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            if enabled:
+                server, _ = winreg.QueryValueEx(key, "ProxyServer")
+                if server:
+                    return _normalize_proxy(str(server))
+            pac, _ = winreg.QueryValueEx(key, "AutoConfigURL")
+    except (OSError, ValueError):
+        return ""
+    try:
+        req = urllib.request.Request(str(pac), headers={"User-Agent": "facet"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            text = resp.read(65536).decode("utf-8", "replace")
+        # PAC 常见返回 "PROXY 127.0.0.1:10809; DIRECT"。
+        match = re.search(r"PROXY\s+([A-Za-z0-9_.\-\[\]:]+)", text, re.I)
+        if match:
+            return _normalize_proxy(match.group(1))
+    except (OSError, ValueError, urllib.error.URLError):
+        pass
+    return ""
+
+
+def _normalize_proxy(server: str) -> str:
+    value = server.strip()
+    # ProxyServer 可能写成 "http=host:port;https=host:port"。
+    if "=" in value and "://" not in value:
+        parts = dict(item.split("=", 1) for item in value.split(";") if "=" in item)
+        value = parts.get("https") or parts.get("http") or ""
+    if value and "://" not in value:
+        value = "http://" + value
+    return value
+
+
+def _build_download_opener():
+    """选择下载代理并缓存。探测顺序：环境变量 → Windows 系统/PAC → 常见端口。
+
+    每个候选只用一次轻量请求验证成本较高，这里仅按配置顺序构造 opener；
+    真正下载失败时由 _download_file 清除缓存并尝试下一个候选。
+    """
+    global _download_opener
+    if _download_opener is not None:
+        return _download_opener
+    candidates: list[str] = []
+    for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+        value = os.environ.get(name, "").strip()
+        if value:
+            candidates.append(_normalize_proxy(value))
+    system = _windows_system_proxy()
+    if system:
+        candidates.append(system)
+    # 注册表 ProxyEnable=0 但 PAC 不可达时，常见本地代理仍可能在监听。
+    candidates.extend(["http://127.0.0.1:10809", "http://127.0.0.1:7890",
+                       "http://127.0.0.1:7897"])
+    seen = set()
+    proxies = [p for p in candidates if p and not (p in seen or seen.add(p))]
+    _download_opener = (proxies, 0)
+    return _download_opener
+
+
+def _active_proxy() -> str:
+    """最近一次成功下载使用的代理，供 npm install 复用。"""
+    if _download_opener is None:
+        return ""
+    proxies, index = _download_opener
+    return proxies[index] if index < len(proxies) else ""
+
+
+def _download_url(url: str, dest: Path) -> None:
+    """下载 URL，代理失败时自动轮换候选，最后回退直连。
+
+    只对 node zip 等安装资源使用；网关自身的上游请求仍走原有网络配置。
+    """
+    global _download_opener
+    proxies, index = _build_download_opener()
+    attempts = list(proxies[index:]) + [""]
+    last_error = None
+    for proxy in attempts:
+        try:
+            handlers = ([urllib.request.ProxyHandler({"http": proxy, "https": proxy})]
+                        if proxy else [])
+            opener = urllib.request.build_opener(*handlers)
+            req = urllib.request.Request(url, headers={"User-Agent": "facet"})
+            with opener.open(req, timeout=DOWNLOAD_TIMEOUT) as resp, \
+                    open(dest, "wb") as out:
+                shutil.copyfileobj(resp, out)
+            _download_opener = (proxies, max(0, proxies.index(proxy)) if proxy else 0)
+            return proxy
+        except (OSError, urllib.error.URLError) as exc:
+            last_error = exc
+            try:
+                dest.unlink(missing_ok=True)
+            except OSError:
+                pass
+            continue
+    raise RuntimeError(f"下载失败（代理与直连均尝试过）：{last_error}")
+
+
+# 安装进度单例：{"stage", "detail", "error", "done"}；stage ∈
+# idle/download/extract/npm/done/error
+_install_state: dict = {"stage": "idle", "detail": "", "error": "", "done": False}
+_install_thread: threading.Thread | None = None
 
 # 与 docker/dsh-profile 同款：provider "facet" 指向本机网关，
 # apiKeyEnv 复用启动时透传的 ROUTER_API_KEY，无需用户把密钥复制进 profile。
@@ -179,6 +336,12 @@ def _package_bin(shim: Path) -> Path | None:
         resolved = shim
     if resolved.name == "bin.js" and resolved.is_file():
         return resolved
+    # npm install --prefix <dir> 把 shim 放在 <dir>/node_modules/.bin，
+    # 包入口在 <dir>/node_modules/@deepseek-ai/dsh/lib/bin.js。
+    if shim.parent.name.lower() == ".bin":
+        nested = shim.parent.parent / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+        if nested.is_file():
+            return nested
     sibling = (shim.parent / "node_modules" / "@deepseek-ai" / "dsh"
                / "lib" / "bin.js")
     if sibling.is_file():
@@ -191,18 +354,41 @@ def _bundled_node_name() -> str:
     return "node.exe" if sys.platform == "win32" else "node"
 
 
-def _bundle_root() -> Path | None:
-    """Windows installer bundle: portable node + @deepseek-ai/dsh inside.
+def _module_prefix() -> Path:
+    """本模块所属的安装前缀（site-packages 的上一级）。
 
-    The installer lays out <install>/node/node.exe and installs the CLI into
-    <install> itself (dsh.cmd + node_modules/@deepseek-ai/dsh), so no system
-    npm install is needed on the target machine. This module sits in
-    <install>/runtime/Lib/site-packages/facet/gateway/, so one walk up finds
-    the bundle root. Containers keep /usr/local/bin/dsh; this lookup never
-    matches there (no node/node.exe under /usr/local). The macOS install
-    script plants the same layout inside the venv (venv/node/node +
-    venv/node_modules/...), which is likewise a parent of this module's
-    site-packages path.
+    安装包里是 <install>/runtime/Lib，脚本/venv 安装里是
+    venv/lib/python3.x。按需下载的 node 与 dsh 就装到这里，保证它们属于
+    Facet 自己的运行环境，而不是用户系统里的全局 Node。
+    """
+    return Path(__file__).resolve().parents[3]
+
+
+def _container_mode() -> bool:
+    """是否运行在官方容器镜像内。
+
+    镜像构建时把 node + dsh 装到 /usr/local，属于部署环境预装的一部分，
+    与用户本机 PATH 里的旧 DSH 不是一回事；只有容器模式允许从 PATH 发现。
+    """
+    if os.environ.get("FACET_CONTAINER") == "1":
+        return True
+    try:
+        return Path("/.dockerenv").is_file()
+    except OSError:
+        return False
+
+
+def _shim_name() -> str:
+    return "dsh.cmd" if sys.platform == "win32" else "dsh"
+
+
+def _bundle_root() -> Path | None:
+    """Facet 安装前缀内的便携 node + @deepseek-ai/dsh 布局。
+
+    安装包可能把 node 放在 <install>/node，也可能由按需安装放到
+    <install>/runtime/Lib/node；macOS/venv 同理。向上遍历本模块的父目录
+    即可覆盖这些布局。容器镜像的 /usr/local 不满足「node/node」结构，
+    因此不会在这里被误认。
     """
     for parent in Path(__file__).resolve().parents:
         if ((parent / "node" / _bundled_node_name()).is_file()
@@ -213,25 +399,48 @@ def _bundle_root() -> Path | None:
 
 
 def find_cli() -> dict:
-    """Return {"path", "bin", "version"}; path is the shim, bin the JS entry."""
+    """Return {"path", "bin", "version"}; path is the shim, bin the JS entry.
+
+    桌面/脚本安装只搜索 Facet 自己的安装目录，**不读 PATH、%APPDATA%\\npm
+    等系统全局位置**：那里可能装着旧版 DSH，曾导致控制台误报「已安装」、
+    启动却跑到旧环境。找不到时由 start_web/install_client 下载到安装前缀。
+    DSH_CLI 是显式覆盖（测试或高级用户指定），不属于自动搜索。
+    """
     candidates: list[Path] = []
     override = os.environ.get("DSH_CLI")
     if override:
         candidates.append(Path(override))
+    # 只认两个 Facet 自有位置：按需安装前缀（_install_bundle_dir）和完整
+    # 捆绑根（_bundle_root，兼容旧安装包/venv 根）。不遍历盘符上层目录，
+    # 也不搜索 PATH / APPDATA，避免捡到系统里的旧 DSH。
+    install_dir = _install_bundle_dir()
+    candidates.append(install_dir / _shim_name())
+    # npm --prefix 安装的标准 shim 位置。
+    candidates.append(install_dir / "node_modules" / ".bin" / _shim_name())
+    # 某些 npm 版本/安装条件下不生成 .bin shim；包入口始终存在，直接作为
+    # 候选（path 与 bin 都指向 bin.js，启动时用便携 node 执行）。
+    package_entry = install_dir / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js"
+    candidates.append(package_entry)
     bundle = _bundle_root()
-    if bundle:
-        candidates.append(bundle / ("dsh.cmd" if sys.platform == "win32" else "dsh"))
-    which = shutil.which("dsh")
-    if which:
-        candidates.append(Path(which))
-    appdata = os.environ.get("APPDATA")
-    if appdata:
-        candidates.append(Path(appdata) / "npm" / "dsh.cmd")
-    candidates.extend((Path("/usr/local/bin/dsh"), Path("/usr/bin/dsh")))
+    if bundle and bundle != install_dir:
+        candidates.append(bundle / _shim_name())
+        candidates.append(bundle / "node_modules" / ".bin" / _shim_name())
+        candidates.append(bundle / "node_modules" / "@deepseek-ai" / "dsh"
+                          / "lib" / "bin.js")
+    if _container_mode():
+        which = shutil.which("dsh")
+        if which:
+            candidates.append(Path(which))
+        candidates.extend((Path("/usr/local/bin/dsh"), Path("/usr/bin/dsh")))
     for path in candidates:
         if not path.is_file():
             continue
         bin_path = _package_bin(path)
+        if not _container_mode():
+            # 桌面自包含：shim 必须能解析到自带包，且便携 node 存在。
+            # 只有 dsh 包没有 node 时同样按未安装处理，交由安装流程补齐。
+            if not bin_path or not _node():
+                continue
         version = ""
         if bin_path:
             try:
@@ -251,7 +460,14 @@ def _node() -> str:
         bundled = bundle / "node" / _bundled_node_name()
         if bundled.is_file():
             return str(bundled)
-    return shutil.which("node") or ""
+    # 按需安装时 node 与 dsh 都在 _install_bundle_dir()。
+    installed = _install_bundle_dir() / "node" / _bundled_node_name()
+    if installed.is_file():
+        return str(installed)
+    if _container_mode():
+        return shutil.which("node") or ""
+    # 桌面环境绝不借用系统 Node：缺失时由安装流程下载便携版。
+    return ""
 
 
 def _command(cli: dict, profile: str, port: int | None) -> list[str]:
@@ -415,6 +631,11 @@ def _launch(cli: dict, profile: str, port: int | None,
     env = dict(os.environ)
     if api_key and not env.get("ROUTER_API_KEY"):
         env["ROUTER_API_KEY"] = api_key
+    node = _node()
+    if node:
+        # 让 dsh 及其子进程都使用 Facet 自带的便携 node，而不是系统 PATH
+        # 里可能存在的旧版本。
+        env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
     env["NO_COLOR"] = "1"
     kwargs = {}
     if sys.platform == "win32":
@@ -654,8 +875,9 @@ def status(profile: str = WEB_PROFILE) -> dict:
                 state["url"] = entry.get("url") or ""
                 state["pid"] = entry["proc"].pid
     if not state["installed"]:
-        state["note"] = ("未找到 dsh 命令：DSH 客户端缺失或损坏，重新安装 Facet 即可恢复"
-                         "（也可手动 npm install -g @deepseek-ai/dsh）；容器部署没有该客户端。")
+        state["install_progress"] = install_progress()
+        state["note"] = ("未安装：点「安装 DSH」下载到 Facet 安装目录"
+                         "（约 40 MB，3~5 分钟），不影响系统里的其他 Node。")
     elif not state["profile_exists"]:
         state["note"] = (f"DSH 还没有配置档案 {profile}：点「启动 DSH」会自动创建"
                          f"并指向本网关，无需手动设置。")
@@ -679,8 +901,17 @@ def start_web(api_key: str | None = None, profile: str = WEB_PROFILE,
     with _start_lock:
         cli = find_cli()
         if not cli["path"]:
-            raise DshError("未找到 dsh 命令：DSH 需与网关装在同一台电脑"
-                           "（npm install -g @deepseek-ai/dsh）；容器部署没有该客户端")
+            if _container_mode():
+                raise DshError("容器镜像未预装 dsh：请使用官方 facet 镜像，"
+                               "或重新构建包含 DSH 的镜像")
+            # 桌面/脚本安装：点「启动 DSH」即检查 Facet 自己的运行目录，
+            # 缺 node/dsh 就直接下载安装，不查找也不复用系统全局版本。
+            result = install_client()
+            progress = result.get("progress") or install_progress()
+            return {**status(profile), "ok": False, "installing": True,
+                     "progress": progress,
+                     "error": ("DSH 运行环境缺失，已开始下载安装到 Facet 安装目录；"
+                               "完成后会自动启动")}
         try:
             ensure_profile(profile, base_url or DEFAULT_BASE_URL)
         except OSError as exc:
@@ -708,3 +939,191 @@ def start_web(api_key: str | None = None, profile: str = WEB_PROFILE,
             result["error"] = entry["error"]
             return result
         return {**status(profile), "ok": True}
+
+
+# —— 按需安装：安装包不再捆绑 node + dsh，控制台「安装 DSH」触发 ——
+
+def _install_bundle_dir() -> Path:
+    """安装目标目录：Facet 自有的 Python 运行时前缀。
+
+    本模块在 <install>/runtime/Lib/site-packages/facet/gateway/（安装包）或
+    venv/lib/python3.x/site-packages/...（脚本装），parents[3] 即
+    site-packages 的父级（安装包里是 <install>/runtime/Lib，venv 里是
+    venv/lib/python3.x）。node 与 dsh 下载到这里，与系统全局 Node 完全
+    隔离；_bundle_root 仍兼容旧版把它们放在 <install> 根/venv 根的布局。
+    DSH_INSTALL_TARGET 供测试或高级部署显式指定。
+    """
+    override = os.environ.get("DSH_INSTALL_TARGET")
+    return Path(override) if override else _module_prefix()
+
+
+def _node_urls() -> list[tuple[str, str]]:
+    """node 下载候选：(url, 源名)。非 Windows 平台按架构拼文件名。
+
+    URL 形如：
+      npmmirror：https://registry.npmmirror.com/-/binary/node/v<ver>/<file>
+      nodejs.org：https://nodejs.org/dist/v<ver>/<file>
+    两处路径前缀不同，各自写全，不要用共享的 paths 数组拼接（曾因少写
+    斜杠/重复 /dist 产生 com-/binary 与 /dist/dist 两个坏 URL）。
+    """
+    machine = {"x86_64": "x64", "amd64": "x64", "arm64": "arm64",
+               "aarch64": "arm64"}.get(
+                   os.uname().machine if hasattr(os, "uname") else "", "x64")
+    if sys.platform == "win32":
+        filename = f"node-v{NODE_INSTALL_VERSION}-win-x64.zip"
+    else:
+        suffix = "tar.gz"
+        plat = "darwin" if sys.platform == "darwin" else "linux"
+        filename = f"node-v{NODE_INSTALL_VERSION}-{plat}-{machine}.{suffix}"
+    return [
+        (f"https://registry.npmmirror.com/-/binary/node/v{NODE_INSTALL_VERSION}"
+         f"/{filename}", "npmmirror"),
+        (f"https://nodejs.org/dist/v{NODE_INSTALL_VERSION}/{filename}",
+         "nodejs.org"),
+    ]
+
+
+def install_progress() -> dict:
+    """当前安装状态快照，控制台轮询用。
+
+    自愈：安装线程已结束但状态还停在 download/extract/npm 时（异常退出、
+    被强杀、daemon 线程没来得及收敛），这里把状态收敛成 error，避免前端
+    永远显示「安装中…」。已安装成功的情况，find_cli() 会先命中，UI 直接
+    走「已安装」分支，不受这个判定影响。
+    """
+    global _install_thread
+    with _lock:
+        state = dict(_install_state)
+        running = state["stage"] in ("download", "extract", "npm")
+        thread_alive = _install_thread is not None and _install_thread.is_alive()
+    if running and not thread_alive and not find_cli()["path"]:
+        with _lock:
+            _install_state.update({
+                "stage": "error",
+                "detail": "",
+                "error": "安装线程已中断（可能被系统或进程退出打断），点「重试安装 DSH」再试",
+                "done": False,
+            })
+            state = dict(_install_state)
+    return state
+
+
+def install_client() -> dict:
+    """同步入口：已在装就返回进度，否则起后台线程装。"""
+    global _install_thread
+    with _INSTALL_LOCK:
+        cli = find_cli()
+        if cli["path"]:
+            return {"ok": True, "already": True, "progress": install_progress(),
+                    "status": status()}
+        if _install_thread is not None and _install_thread.is_alive():
+            return {"ok": False, "running": True, "progress": install_progress()}
+        _install_state.update({"stage": "download", "detail": "",
+                               "error": "", "done": False})
+        _install_thread = threading.Thread(target=_install_worker, daemon=True)
+        _install_thread.start()
+        return {"ok": False, "running": True, "progress": install_progress()}
+
+
+def _set_stage(stage: str, detail: str = "") -> None:
+    with _lock:
+        _install_state.update({"stage": stage, "detail": detail})
+
+
+def _install_worker() -> None:
+    """下载便携 node → 解压 → npm 装 dsh → 清 npm 残留 → 完成报告。
+
+    任一步失败置 error 并停住；控制台下次点「安装 DSH」从当前失败步骤
+    重试（node 解压和 npm install 都幂等）。
+    """
+    try:
+        target = _install_bundle_dir()
+        node_dir = target / "node"
+        zip_path = target / "data" / "dsh-node.zip"
+        zip_path.parent.mkdir(parents=True, exist_ok=True)
+        # 1. 下载（候选源依次试）；data/dsh-node.zip 已存在时直接用它
+        #    ——离线机器的手动兜底路径（错误提示里写明）。
+        if not zip_path.is_file():
+            last_err = ""
+            for url, source in _node_urls():
+                try:
+                    _set_stage("download", f"从 {source} 下载 node "
+                               f"v{NODE_INSTALL_VERSION}（约 36 MB）…")
+                    _download_url(url, zip_path)
+                    break
+                except (OSError, urllib.error.URLError, RuntimeError) as exc:
+                    last_err = f"{source}: {exc}"
+            else:
+                raise RuntimeError(f"node 下载失败（npmmirror 与官方源均不可达）：{last_err}；"
+                                   "可手动下载 node zip 放到 data/dsh-node.zip 后重试")
+        # 2. 解压。官方 zip 顶层带 node-v*-win-x64/ 前缀，手动兜底的 zip 可能
+        #    没有——按内容自动识别：有前缀剥前缀，无前缀原样解。
+        _set_stage("extract", "解压 node…")
+        if node_dir.is_dir():
+            shutil.rmtree(node_dir, ignore_errors=True)
+        node_dir.mkdir(parents=True)
+        official_prefix = f"node-v{NODE_INSTALL_VERSION}-win-x64/"
+        with zipfile.ZipFile(zip_path) as zf:
+            names = zf.namelist()
+            has_prefix = all(n.startswith(official_prefix) or n == official_prefix.rstrip("/")
+                             for n in names if n.strip())
+            for info in zf.infolist():
+                if info.is_dir():
+                    continue
+                rel = info.filename
+                if has_prefix and rel.startswith(official_prefix):
+                    rel = rel[len(official_prefix):]
+                if not rel or rel.startswith(("..", "/")) or (len(rel) > 1 and rel[1] == ":"):
+                    # zip slip 防护：手动兜底的 zip 不可信路径直接跳过
+                    continue
+                dest = node_dir / rel
+                if not str(dest.resolve()).startswith(str(node_dir.resolve())):
+                    continue
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info) as member, open(dest, "wb") as out:
+                    shutil.copyfileobj(member, out)
+        zip_path.unlink(missing_ok=True)
+        # 3. npm 安装 dsh（复用下载来的 node 自带 npm）。registry 必须显式
+        #    指定国内镜像：npm 默认 registry.npmjs.org 在国内常常超时/失败，
+        #    与 node 二进制走 npmmirror 是同一个理由。镜像失败再回退官方源。
+        npm_js = node_dir / "node_modules" / "npm" / "bin" / "npm-cli.js"
+        npm_node = str(node_dir / ("node.exe" if sys.platform == "win32" else "node"))
+        creation = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+        # npm 的生命周期脚本可能再调 node；显式把便携 node 放到 PATH 首位，
+        # 避免落到系统里版本不明的 Node。
+        npm_env = dict(os.environ)
+        npm_env["PATH"] = str(node_dir) + os.pathsep + npm_env.get("PATH", "")
+        proxy = _active_proxy()
+        if proxy:
+            npm_env["HTTPS_PROXY"] = proxy
+            npm_env["HTTP_PROXY"] = proxy
+        last_err = ""
+        for registry in _NPM_REGISTRIES:
+            _set_stage("npm", f"从 {registry_name(registry)} 安装 "
+                              f"@deepseek-ai/dsh {DSH_INSTALL_VERSION}…")
+            npm = [npm_node, str(npm_js), "install", "--prefix", str(target),
+                   "--registry", registry,
+                   f"@deepseek-ai/dsh@{DSH_INSTALL_VERSION}"]
+            result = subprocess.run(npm, capture_output=True, text=True, env=npm_env,
+                                    encoding="utf-8", errors="replace",
+                                    timeout=900, **creation)
+            if result.returncode == 0:
+                break
+            last_err = f"{registry}: 退出码 {result.returncode}；" \
+                       f"{(result.stderr or result.stdout).strip()[-400:]}"
+            log_npm_failure(registry, result)
+        else:
+            raise RuntimeError(f"npm install 失败（npmmirror 与官方源均不可达）：{last_err}")
+        # npm 的 .dsh-* 原子安装残留在安装机上也该清掉
+        for stale in (target / "node_modules" / "@deepseek-ai").glob(".dsh-*"):
+            shutil.rmtree(stale, ignore_errors=True)
+        package = target / "node_modules" / "@deepseek-ai" / "dsh" / "package.json"
+        if not package.is_file():
+            raise RuntimeError("安装后未找到 dsh package.json，安装不完整")
+        with _lock:
+            _install_state.update({"stage": "done", "detail": "安装完成，点「启动 DSH」即可使用",
+                                   "error": "", "done": True})
+    except Exception as exc:  # noqa: BLE001 —— 进度必须收敛到 error，不能让线程静默死掉
+        with _lock:
+            _install_state.update({"stage": "error", "detail": "",
+                                   "error": str(exc), "done": False})

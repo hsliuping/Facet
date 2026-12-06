@@ -4719,6 +4719,17 @@ class App:
         return dsh_mod.start_web(api_key=self.config.listen.api_key, port=port,
                                  base_url=base_url)
 
+    def install_dsh_client(self) -> dict:
+        """Kick off / report the on-demand node + dsh install (1.2.0).
+
+        The installer no longer bundles node + @deepseek-ai/dsh (98% of the
+        190 MB download was DSH), so the console shows an 安装 DSH button
+        that lands here. Returns immediately with the progress snapshot; the
+        install runs on a daemon thread and the console polls
+        GET /api/integrations/dsh/install for stage updates.
+        """
+        return dsh_mod.install_client()
+
     def _backup_config(self, tag: str) -> None:
         if not self.config_path or not self.config_path.is_file():
             return

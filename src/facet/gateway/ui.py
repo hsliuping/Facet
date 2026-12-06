@@ -812,6 +812,17 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
                     "error": {"message": result.get("error") or "dsh 启动失败"}})
         return True
 
+    if path == "/api/integrations/dsh/install" and method == "POST":
+        # 按需安装 node + @deepseek-ai/dsh（1.2.0 起安装包不再捆绑）。立即返回
+        # 当前进度快照，安装在线程里跑，控制台轮询本端点刷新进度。
+        result = app.install_dsh_client()
+        _json(h, 200, result)
+        return True
+
+    if path == "/api/integrations/dsh/install" and method == "GET":
+        _json(h, 200, dsh_mod.install_progress())
+        return True
+
     if path == "/api/maintenance/test-models" and method == "POST":
         # Quiz candidate maintenance models now and rebuild the verified queue.
         _json(h, 200, app.probe_maintenance_models())

@@ -416,6 +416,25 @@ footer { display: flex; justify-content: space-between; gap: 12px; color: var(--
 .dash-kv-row:last-child { border-bottom: none; }
 .dash-kv-row .k { color: var(--muted); flex: none; }
 .dash-kv-row .v { text-align: right; overflow-wrap: anywhere; }
+/* DSH 安装进度：只在这一刻出现的单行进度块，安装完/未装时都不显示。 */
+.dsh-progress { padding: 4px 0 2px; }
+.dsh-progress .dsh-progress-label {
+  display: flex; justify-content: space-between; gap: 10px;
+  font-size: 13px; margin-bottom: 8px;
+}
+.dsh-progress .dsh-progress-label .pct { color: var(--accent); font-variant-numeric: tabular-nums; }
+.dsh-progress .dsh-progress-bar {
+  height: 6px; border-radius: 999px; overflow: hidden;
+  background: rgba(255,255,255,.07);
+}
+.dsh-progress .dsh-progress-bar > i {
+  display: block; height: 100%; width: 0; border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  transition: width .5s ease;
+}
+.dsh-progress .dsh-progress-hint { margin-top: 8px; font-size: 12px; color: var(--muted); }
+.dsh-progress.failed .dsh-progress-bar > i { background: var(--bad); }
+.dsh-progress.failed .dsh-progress-hint { color: var(--bad); }
 .tag { font-size: 11px; padding: 3px 9px; border-radius: 999px; white-space: nowrap; }
 .tag.active { background: rgba(63, 191, 120, .12); color: var(--ok); }
 .tag.expiring { background: rgba(224, 166, 58, .14); color: var(--warn); }

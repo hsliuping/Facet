@@ -1584,6 +1584,58 @@ function dashRow(label, html) {
   return `<div class="dash-kv-row"><span class="k">${label}</span><span class="v">${html}</span></div>`;
 }
 
+// —— DSH 卡片：已安装时显示状态行；安装中只显示一条进度 ——
+const DSH_STAGE_TEXT = {
+  download: '下载 node 运行环境',
+  extract: '解压 node',
+  npm: '安装 dsh 客户端',
+};
+
+// 安装进度块：阶段文案 + 百分比条 + 一句提示。百分比按阶段估算（下载 0-60%、
+// 解压 60-75%、npm 75-99%），不谎报精确值；阶段内用不定长动画表示在推进。
+function dshInstallBlock(prog) {
+  const failed = prog.stage === 'error';
+  const ranges = { download: [0, 60], extract: [60, 75], npm: [75, 99] };
+  const [lo, hi] = ranges[prog.stage] || [0, 0];
+  const pct = failed ? 100 : hi;
+  const label = failed ? '安装失败' : (DSH_STAGE_TEXT[prog.stage] || prog.stage);
+  const hint = failed
+    ? (prog.error || '未知错误') + '　点「重试安装 DSH」再试一次'
+    : (prog.stage === 'npm'
+      ? '正在下载 dsh 依赖包（npmmirror 镜像），首次安装约 3~5 分钟'
+      : prog.detail || '正在下载，约 36 MB；可关闭本页，完成后回来即可');
+  return `<div class="dsh-progress${failed ? ' failed' : ''}">`
+    + `<div class="dsh-progress-label"><span>${esc(label)}</span>`
+    + `<span class="pct">${failed ? '' : pct + '%'}</span></div>`
+    + `<div class="dsh-progress-bar"><i style="width:${pct}%"></i></div>`
+    + `<div class="dsh-progress-hint">${esc(hint)}</div></div>`;
+}
+
+// 已安装（或尚未开始安装）时的状态行。旧数据提示只在真的存在旧目录时出现。
+function dshStatusRows(dsh) {
+  const rows = [dashRow('客户端', dsh.installed
+    ? `已安装${dsh.version ? ' · v' + esc(dsh.version) : ''}`
+    : '<span class="days-left expired">未安装 · 点「安装 DSH」一键下载（约 40 MB）</span>')];
+  rows.push(dashRow('配置档案', `${esc(dsh.profile || '')}`
+    + (dsh.profile_exists ? '' : ' <span class="days-left expired">缺失 · 启动时自动创建</span>')));
+  rows.push(dashRow('指向网关', dsh.base_url
+    ? esc(dsh.base_url)
+      + (dsh.stale_base_url
+        ? ' <span class="days-left expired">旧地址 · 点「启动 DSH」自动改写</span>'
+        : '')
+    : (dsh.profile_exists ? '未写入网关地址' : '启动时自动指向本网关')));
+  rows.push(dashRow('运行状态', dsh.running
+    ? `运行中 · pid ${dsh.pid}`
+    : (dsh.installed ? '未运行 · 点「启动 DSH」开始' : '未运行')));
+  if (dsh.url) {
+    rows.push(dashRow('界面地址',
+      `<a href="${esc(dshUrl(dsh.url))}" target="_blank" rel="noopener">打开</a>`));
+  }
+  // 未安装的「提示」很长且与按钮重复，只在已安装时才展示 note。
+  if (dsh.note && dsh.installed) rows.push(dashRow('提示', esc(dsh.note)));
+  return rows.join('');
+}
+
 // Dashboard access card: the auth row shows a masked master key with a
 // one-click copy (the full value never enters the DOM), the model row lists
 // branded names with a "more" expander once the list outgrows a few chips.
@@ -1750,34 +1802,35 @@ function renderDashboard() {
 
   // DSH 验证：外部客户端是否装在这台宿主机、profile 指向哪、界面能否打开。
   const dsh = state.dshInfo;
-  const dshRows = [];
+  const installProg = dsh && dsh.install_progress;
+  // 安装中（含失败待重试）只显示进度块；失败态也走这个分支，让错误原因
+  // 就地展示，而不是混在状态行里。
+  const installing = !!(dsh && !dsh.installed && installProg
+    && installProg.stage !== 'idle' && installProg.stage !== 'done');
   if (!dsh) {
-    dshRows.push(dashRow('客户端', '无法读取 DSH 状态'));
+    $('dash-dsh').innerHTML = dashRow('客户端', '无法读取 DSH 状态');
+  } else if (installing) {
+    // 安装中只显示进度：这时「配置档案/指向网关/运行状态」都还没意义。
+    $('dash-dsh').innerHTML = dshInstallBlock(installProg);
   } else {
-    dshRows.push(dashRow('客户端', dsh.installed
-      ? `已安装${dsh.version ? ' · v' + esc(dsh.version) : ''}`
-      : '<span class="days-left expired">未安装 · 需先装 dsh</span>'));
-    dshRows.push(dashRow('配置档案', `${esc(dsh.profile || '')}`
-      + (dsh.profile_exists ? '' : ' <span class="days-left expired">缺失 · 启动时自动创建</span>')));
-    dshRows.push(dashRow('指向网关', dsh.base_url
-      ? esc(dsh.base_url)
-        + (dsh.stale_base_url
-          ? ' <span class="days-left expired">旧地址 · 点「启动 DSH」自动改写</span>'
-          : '')
-      : (dsh.profile_exists ? '未写入网关地址' : '启动时自动指向本网关')));
-    dshRows.push(dashRow('运行状态', dsh.running
-      ? `运行中 · pid ${dsh.pid}`
-      : '未运行 · 点「启动 DSH」开始'));
-    if (dsh.url) {
-      dshRows.push(dashRow('界面地址',
-        `<a href="${esc(dshUrl(dsh.url))}" target="_blank" rel="noopener">打开</a>`));
-    }
-    if (dsh.note) dshRows.push(dashRow('提示', esc(dsh.note)));
+    $('dash-dsh').innerHTML = dshStatusRows(dsh);
   }
-  $('dash-dsh').innerHTML = dshRows.join('');
   // Keep the anchor on the console's hostname (see dshUrl); the click itself is
   // handled by the popup below, but Ctrl/middle clicks use this href.
   $('btn-dsh-open').href = (dsh && dsh.running && dsh.url) ? dshUrl(dsh.url) : '#';
+  // 未安装时主按钮变「安装 DSH」；装好后按钮文案在 index.html 静态默认，
+  // 这里只按状态切文案与行为。
+  const startBtn = $('btn-dsh-start');
+  if (dsh && !dsh.installed) {
+    const prog = dsh.install_progress;
+    const busy = prog && !prog.done && prog.stage !== 'idle' && prog.stage !== 'error';
+    startBtn.textContent = busy ? '安装中…' : (prog && prog.stage === 'error' ? '重试安装 DSH' : '安装 DSH');
+    startBtn.disabled = !!busy;
+  } else if (startBtn.dataset.mode === 'install') {
+    startBtn.textContent = '启动 DSH';
+    startBtn.disabled = false;
+  }
+  startBtn.dataset.mode = (dsh && !dsh.installed) ? 'install' : 'start';
 
   // 订阅用量：账号、档位、状态、厂家额度窗口与到期，登录即见每个订阅还剩多少。
   const records = (state.subs && state.subs.subscriptions) || [];
@@ -1826,12 +1879,91 @@ async function startDshOnly() {
   const btn = $('btn-dsh-start');
   btn.disabled = true;
   try {
-    const result = await startDshRequest();
+    let result = await startDshRequest();
+    // 后端发现 Facet 自有目录缺少 node/dsh 时会先下载安装，并返回
+    // installing；这里轮询进度，装完自动发起启动，无需用户再点一次。
+    if (result.installing) {
+      toast('未找到 DSH 运行环境，开始下载安装（约 40 MB）', 'ok');
+      watchDshInstall();  // 卡片切进度条，实时刷新
+      const installed = await waitForDshInstall();
+      if (installed) result = await startDshRequest();
+      else return;
+    }
     if (result.url) toast('DSH 已启动，点「打开 DSH 界面」进入', 'ok');
+    else if (result.ok === false) toast(result.error || 'DSH 启动失败，请查看运行状态提示', 'bad');
     else toast('DSH 已启动，但还没有拿到访问地址，请刷新后再试', 'warn');
   } catch (e) {
     toast(e.message, 'bad');
     loadDashboard().catch(() => {});
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// 轮询按需安装进度；done 返回 true，error 提示后返回 false。
+async function waitForDshInstall() {
+  while (true) {
+    await new Promise((r) => setTimeout(r, 2000));
+    const prog = await api('/api/integrations/dsh/install');
+    if (prog.stage === 'done') {
+      toast('DSH 运行环境安装完成，现在可以「启动 DSH」了', 'ok');
+      return true;
+    }
+    if (prog.stage === 'error') {
+      toast(prog.error || '安装失败，点「重试安装 DSH」再试', 'bad');
+      return false;
+    }
+    // 兜底：进度接口偶发返回旧值时，用真实安装状态判定——CLI 已就位就
+    // 当作完成，不让前端卡在「安装中」。
+    try {
+      const st = await api('/api/integrations/dsh');
+      if (st && st.installed) {
+        toast('DSH 运行环境安装完成，现在可以「启动 DSH」了', 'ok');
+        return true;
+      }
+    } catch (e) { /* 下一轮再判定 */ }
+  }
+}
+
+// 按需安装 node + @deepseek-ai/dsh：POST 触发后台安装，随后轮询进度直到
+// done/error。安装完成刷一次仪表板，客户端行自动翻成「已安装」。
+// 安装期间定时刷新仪表板，让进度条与阶段文案跟着走；装完/出错自动停。
+// 用户点「安装 DSH」到一半关掉页面也没关系——安装在后端线程里跑，
+// 重新打开控制台会按 install_progress 继续显示。
+let dshInstallTicker = null;
+function watchDshInstall() {
+  if (dshInstallTicker) return;
+  dshInstallTicker = setInterval(async () => {
+    try {
+      const prog = await api('/api/integrations/dsh/install');
+      // 兜底：进度接口还在报进行中但客户端其实已就位（旧状态残留），
+      // 一并收尾，避免永久转圈。
+      const st = await api('/api/integrations/dsh').catch(() => null);
+      state.dshInfo = { ...(st || state.dshInfo || {}), install_progress: prog };
+      if (prog.stage === 'done' || prog.stage === 'error' || (st && st.installed)) {
+        clearInterval(dshInstallTicker);
+        dshInstallTicker = null;
+        renderDashboard();
+        await loadDashboard({ force: true });
+        return;
+      }
+      renderDashboard();
+    } catch (e) { /* 下一轮再试 */ }
+  }, 2000);
+}
+
+async function installDsh() {
+  const btn = $('btn-dsh-start');
+  btn.disabled = true;
+  try {
+    await api('/api/integrations/dsh/install', { method: 'POST' });
+    toast('开始安装 DSH 运行环境（node + dsh，约 40 MB）', 'ok');
+    watchDshInstall();          // 进度条实时刷新（阶段 + 百分比）
+    await waitForDshInstall();  // 在后台等结束，好弹完成/失败提示
+    loadDashboard({ force: true }).catch(() => {});
+  } catch (e) {
+    toast(e.message, 'bad');
+    loadDashboard({ force: true }).catch(() => {});
   } finally {
     btn.disabled = false;
   }
@@ -1876,7 +2008,7 @@ function dshPopup(url) {
   } catch (e) { return null; }
 }
 
-$('btn-dsh-start').onclick = startDshOnly;
+$('btn-dsh-start').onclick = () => ($('btn-dsh-start').dataset.mode === 'install' ? installDsh() : startDshOnly());
 // Modified clicks (Ctrl/Shift/Cmd/middle) fall through to the anchor's own href.
 $('btn-dsh-open').onclick = async (ev) => {
   if (ev.ctrlKey || ev.metaKey || ev.shiftKey || ev.altKey) return;
