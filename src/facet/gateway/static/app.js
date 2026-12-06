@@ -2702,9 +2702,11 @@ async function maintainVendor(id) {
       method: 'POST', body: id ? { id } : {},
     });
     const applied = (report.applied || []).length;
+    const suggestions = (report.suggestions || []).length;
     const alerts = report.alerts || [];
     const mode = report.extraction === 'llm' ? 'LLM 提取' : '规则提取';
-    let summary = applied ? `已应用 ${applied} 项` : '模型清单无变化';
+    let summary = applied ? `自动清理 ${applied} 项` : '无自动变更';
+    if (suggestions) summary += `，${suggestions} 个新增候选待审核`;
     if (alerts.length) summary += `，警报 ${alerts.length} 条`;
     toast(`维护完成（${mode}）：` + summary, alerts.length ? 'warn' : 'ok');
     if (report.extraction !== 'llm') {
@@ -2758,7 +2760,7 @@ function vendorModeFieldset(index, modeKey, mode) {
         </select></div>
       ${field('文档 URL（文档提取用）', `mode-docs-${index}`, m.docs_url || '', { wide: true, placeholder: 'https://docs.example.com/pricing' })}
       ${field('模型接口 URL（接口拉取用）', `mode-models-${index}`, m.models_url || '', { wide: true, placeholder: 'https://api.example.com/v1/models', hint: '同厂家已配置渠道时自动附带其 API Key；百炼类分页接口会自动翻页' })}
-      ${field('模型清单（每行一个；自动维护成功后会覆盖）', `mode-model-list-${index}`, (m.models || []).join('\n'), { wide: true, textarea: true, rows: 4 })}
+      ${field('模型清单（每行一个；新增候选需审核采纳，可信下架与污染清理除外）', `mode-model-list-${index}`, (m.models || []).join('\n'), { wide: true, textarea: true, rows: 4 })}
     </div>
   </fieldset>`;
 }
@@ -4575,7 +4577,7 @@ function renderTasks() {
   }).join('');
 }
 
-const MAINT_TRIGGER = { manual: '手动运行', scheduled: '定时运行', first_run: '启动后首次运行' };
+const MAINT_TRIGGER = { manual: '手动运行', scheduled: '定时运行', first_run: '启动后首次运行', provider_manual: '厂家清单刷新' };
 
 // ------------------------------------------------------------ source watch
 const CHANGE_KINDS = {
@@ -4788,12 +4790,13 @@ function maintReportRows(r, withApply) {
       `<strong>${esc(a.channel)}</strong> ${tierTag(a.channel)} ${esc(a.reason || '')}：${detail}`));
   });
   (r.suggestions || []).forEach((s) => {
-    const btn = withApply && s.kind === 'add_model' && (s.models || []).length
-      ? ` <button class="btn small" data-apply="${esc(JSON.stringify(s.models))}"`
-        + ` data-channel="${esc(s.channel)}">一键采纳</button>` : '';
+    const adoptable = ['add_model', 'add_provider_models', 'add_plan_models'].includes(s.kind)
+      && (s.models || []).length;
+    const btn = withApply && adoptable
+      ? ` <button class="btn small" data-apply-suggestion="${esc(JSON.stringify(s))}">审核采纳</button>` : '';
     const ignore = withApply
       ? ` <button class="btn small ghost" data-ignore="${esc(JSON.stringify(s))}">忽略</button>` : '';
-    rows.push(maintItem(s.source === 'llm' ? 'AI 建议' : '建议', 'unknown',
+    rows.push(maintItem(s.source === 'llm' ? 'AI 建议' : '待审核', 'unknown',
       `${s.channel ? `<strong>${esc(s.channel)}</strong>${tierTag(s.channel)} ` : ''}${esc(s.message)}${btn}${ignore}`));
   });
   (r.alerts || []).forEach((a) => {
@@ -5366,16 +5369,30 @@ $('maintenance-body').addEventListener('click', async (e) => {
     }
     return;
   }
-  const b = e.target.closest('button[data-apply]');
+  const b = e.target.closest('button[data-apply-suggestion], button[data-apply]');
   if (!b) return;
   b.disabled = true;
   try {
-    const models = JSON.parse(b.dataset.apply);
+    // data-apply is the legacy channel-only payload; new suggestions carry
+    // their full registry/subscription target in data-apply-suggestion.
+    const suggestion = b.dataset.applySuggestion
+      ? JSON.parse(b.dataset.applySuggestion)
+      : { kind: 'add_model', channel: b.dataset.channel,
+          models: JSON.parse(b.dataset.apply) };
     const r = await api('/api/maintenance/apply',
-      { method: 'POST', body: { channel: b.dataset.channel, models } });
-    toast(`已为渠道 ${r.channel} 添加 ${r.models.length} 个模型映射`);
-    await loadConfig();
-    await loadState();
+      { method: 'POST', body: suggestion });
+    if (r.kind === 'add_provider_models') {
+      toast(`已将 ${r.added.length} 个模型加入 ${r.provider_id} / ${r.mode}`);
+      await loadProviders();
+      renderVendors();
+    } else if (r.kind === 'add_plan_models') {
+      toast(`已将 ${r.added.length} 个模型加入套餐订阅`);
+      await loadSubscriptions();
+    } else {
+      toast(`已为渠道 ${r.channel} 添加 ${r.models.length} 个模型映射`);
+      await loadConfig();
+      await loadState();
+    }
     await loadMaintenance();
   } catch (err) {
     toast(err.message, 'bad');

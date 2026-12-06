@@ -69,6 +69,13 @@ def catalog(models: list[str], removed: list[str] | None = None,
             "changes": {"removed": removed or [], "added": added or []}}
 
 
+def adopt_suggestions(app, report: dict, kind: str) -> list[dict]:
+    items = [s for s in report.get("suggestions") or [] if s.get("kind") == kind]
+    for suggestion in items:
+        app.apply_maintenance_suggestion(suggestion)
+    return items
+
+
 class AnalyzeTests(unittest.TestCase):
     def setUp(self):
         self.config = parse_config(maintenance_config())
@@ -347,6 +354,37 @@ class IgnoreSuggestionTests(unittest.TestCase):
         c = {"kind": "add_model", "channel": "b", "models": ["x"]}
         self.assertNotEqual(maint.suggestion_signature(a),
                             maint.suggestion_signature(c))
+        # Registry source (LLM/regex/API) and wording do not change identity;
+        # the vendor billing scope does.
+        coding = {"kind": "add_provider_models", "channel": "v",
+                  "provider_id": "v", "mode": "coding", "models": ["x"],
+                  "source": "regex"}
+        api = dict(coding, source="api", message="different evidence")
+        agent = dict(coding, mode="agent")
+        self.assertEqual(maint.suggestion_signature(coding),
+                         maint.suggestion_signature(api))
+        self.assertNotEqual(maint.suggestion_signature(coding),
+                            maint.suggestion_signature(agent))
+
+    def test_ignored_registry_candidate_stays_hidden_after_refresh(self):
+        suggestion = {"kind": "add_provider_models", "channel": "v",
+                      "provider_id": "v", "mode": "coding",
+                      "models": ["new-model"], "source": "regex"}
+        self.app.ignore_maintenance_suggestion(suggestion)
+        self.app.maintenance_reports.append({
+            "finished_at": 1.0, "trigger": "scheduled", "applied": [],
+            "suggestions": [dict(suggestion, source="llm")], "alerts": []})
+        self.assertEqual(self.app.maintenance_payload()["reports"][0]["suggestions"],
+                         [])
+
+    def test_registry_adoption_rejects_plan_instance_id(self):
+        provider = providers_registry_fixture()
+        self.app.providers = [provider]
+        with self.assertRaises(ValueError):
+            self.app.apply_maintenance_suggestion({
+                "kind": "add_provider_models", "provider_id": "volcengine",
+                "mode": "coding", "models": ["coding-plan_cn-beijing_personal"]})
+        self.assertEqual(provider["modes"]["coding"]["models"], ["old-model"])
 
     def test_ignore_requires_a_kind(self):
         with self.assertRaises(ValueError):
@@ -728,6 +766,20 @@ class ExtractPlanModelsTests(unittest.TestCase):
                                      "Computer Use Agent", "doubao-seed-2.0-mini"]),
             ["kimi-k3", "doubao-seed-2.0-mini"])
 
+    def test_clean_plan_models_drops_plan_instance_ids(self):
+        self.assertEqual(
+            maint.clean_plan_models([
+                "ark-code-latest", "coding-plan_cn-beijing_personal",
+                "agent-plan_cn-beijing_enterprise", "glm-5.4",
+            ]),
+            ["ark-code-latest", "glm-5.4"])
+
+    def test_extract_does_not_reintroduce_plan_instance_id(self):
+        text = ("- coding-plan_cn-beijing_personal\n"
+                "- ark-code-latest\n- glm-5.4\n")
+        self.assertEqual(maint.extract_plan_models(text),
+                         ["ark-code-latest", "glm-5.4"])
+
     def test_clean_plan_models_drops_llm_fabrications(self):
         # Fabrication shapes seen in a real maintenance round: merged table
         # headers, marketing codenames, version strings, vendor domains and
@@ -850,6 +902,10 @@ class RefreshPlanModelsTests(unittest.TestCase):
             "models_url": "https://docs.example.com/coding-plan",
             "models": ["old-model"],
         })]
+        patcher = mock.patch.object(
+            maint, "probe_channel", return_value={"ok": True})
+        self.probe = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.path.unlink(missing_ok=True)
@@ -867,27 +923,79 @@ class RefreshPlanModelsTests(unittest.TestCase):
         maint.fetch_plan_doc = fake
         self.addCleanup(setattr, maint, "fetch_plan_doc", original)
 
-    def test_run_maintenance_updates_plan_models_from_doc(self):
+    def test_run_maintenance_queues_plan_models_for_review(self):
         self.patch_fetch("<html><body><ul>"
                          "<li>doubao-seed-2.1-pro</li>"
                          "<li>doubao-seed-2.0-mini</li>"
                          "</ul></body></html>")
         report = self.app.run_maintenance("manual")
         record = self.app.subscriptions[0]
-        # Regex fallback may add but never remove: "old-model" stays until an
-        # LLM extraction confirms its removal.
+        # Regex additions are review candidates, never automatic writes.
+        self.assertEqual(record["models"], ["old-model"])
+        items = [s for s in report["suggestions"]
+                 if s["kind"] == "add_plan_models"]
+        self.assertEqual({s["models"][0] for s in items},
+                         {"doubao-seed-2.1-pro", "doubao-seed-2.0-mini"})
+        self.assertTrue(all(s["subscription_id"] for s in items))
+        self.assertFalse(any(e["action"] == "update_plan_models"
+                             for e in report["applied"]))
+        adopt_suggestions(self.app, report, "add_plan_models")
         self.assertEqual(record["models"],
                          ["old-model", "doubao-seed-2.1-pro", "doubao-seed-2.0-mini"])
-        entry = next(e for e in report["applied"] if e["action"] == "update_plan_models")
-        self.assertEqual(entry["source"], "regex")
-        self.assertEqual((entry["added"], entry["removed"]), (2, 0))
-        self.assertEqual(entry["vendor"], "火山引擎方舟")
-        self.assertEqual(entry["plan"], "coding plan")
-        self.assertIn("新增 2 个", entry["reason"])
-        self.assertIn("来源 regex", entry["reason"])
-        log = self.path.parent / "maintenance.jsonl"
-        line = json.loads(log.read_text(encoding="utf-8").splitlines()[0])
-        self.assertIn("update_plan_models", [e["action"] for e in line["applied"]])
+
+    def test_plan_instance_pollution_is_removed_and_stays_out(self):
+        self.app.subscriptions[0]["models"] = [
+            "old-model", "coding-plan_cn-beijing_personal"]
+        self.patch_fetch("<html><body><ul><li>old-model</li></ul></body></html>")
+        report = self.app.run_maintenance("manual")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        entry = next(e for e in report["applied"]
+                     if e["action"] == "update_plan_models")
+        self.assertEqual((entry["added"], entry["removed"]), (0, 1))
+
+        # A later extraction that emits the same sidebar id cannot re-add it.
+        self.patch_fetch("<html><body><ul>"
+                         "<li>old-model</li>"
+                         "<li>coding-plan_cn-beijing_personal</li>"
+                         "</ul></body></html>")
+        report = self.app.run_maintenance("manual")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        self.assertFalse(any(e.get("action") == "update_plan_models"
+                             for e in report["applied"]))
+
+    def test_plan_model_changes_are_persisted_after_adoption(self):
+        self.app.subscriptions_path = self.path.parent / "subscriptions.json"
+        self.addCleanup(self.app.subscriptions_path.unlink, missing_ok=True)
+        self.patch_fetch("<html><body><ul><li>kimi-k3</li></ul></body></html>")
+        report = self.app.run_maintenance("manual")
+        self.assertFalse(self.app.subscriptions_path.exists())
+        adopt_suggestions(self.app, report, "add_plan_models")
+        saved = subs.load_file(self.app.subscriptions_path)
+        self.assertEqual(saved[0]["models"], ["old-model", "kimi-k3"])
+
+    def test_new_doc_model_failed_probe_is_review_evidence(self):
+        self.probe.return_value = {
+            "ok": False, "error": "404 UnsupportedModel"}
+        self.patch_fetch("<html><body><ul><li>bad-plan-model</li></ul></body></html>")
+        report = self.app.run_maintenance("manual")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        self.assertFalse(any(e.get("action") == "update_plan_models"
+                             for e in report["applied"]))
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_plan_models")
+        self.assertEqual(suggestion["models"], ["bad-plan-model"])
+        self.assertIn("UnsupportedModel", suggestion["message"])
+        self.assertIn("需审核", suggestion["message"])
+
+    def test_new_doc_model_without_matching_channel_needs_review(self):
+        self.app.subscriptions[0]["channels"] = ["missing-channel"]
+        self.patch_fetch("<html><body><ul><li>kimi-k3</li></ul></body></html>")
+        report = self.app.run_maintenance("manual")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        self.assertFalse(self.probe.called)
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_plan_models")
+        self.assertIn("没有同套餐", suggestion["message"])
 
     def test_fetch_failure_alerts_and_keeps_old_models(self):
         self.patch_fetch(OSError("network down"))
@@ -907,13 +1015,16 @@ class RefreshPlanModelsTests(unittest.TestCase):
                                          maintenance_model="gpt-x"))
         self.app._maintenance_llm_call = lambda model, prompt: '["kimi-k3.1-pro", "kimi-k3"]'
         report = self.app.run_maintenance("manual")
-        self.assertEqual(self.app.subscriptions[0]["models"], ["kimi-k3.1-pro", "kimi-k3"])
-        entry = next(e for e in report["applied"] if e["action"] == "update_plan_models")
-        self.assertEqual(entry["source"], "llm")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        items = adopt_suggestions(self.app, report, "add_plan_models")
+        self.assertEqual({s["models"][0] for s in items},
+                         {"kimi-k3.1-pro", "kimi-k3"})
+        self.assertEqual(self.app.subscriptions[0]["models"],
+                         ["old-model", "kimi-k3.1-pro", "kimi-k3"])
 
-    def test_llm_removal_vetoed_when_doc_still_lists_model(self):
-        # The LLM dropped a model that its own source doc still lists: a
-        # hallucinated removal must be vetoed — the doc it read wins.
+    def test_plan_llm_never_removes_curated_models(self):
+        # Plan docs are partial: even a confident LLM omission must not
+        # delete existing subscription entitlements. New ids are suggestions.
         self.app.subscriptions[0]["models"] = ["old-model", "deepseek-v4-flash"]
         self.patch_fetch("<html><body><ul>"
                          "<li>doubao-seed-2.1-pro</li>"
@@ -925,9 +1036,12 @@ class RefreshPlanModelsTests(unittest.TestCase):
         self.app._maintenance_llm_call = lambda model, prompt: '["doubao-seed-2.1-pro"]'
         report = self.app.run_maintenance("manual")
         self.assertEqual(self.app.subscriptions[0]["models"],
-                         ["doubao-seed-2.1-pro", "deepseek-v4-flash"])
-        entry = next(e for e in report["applied"] if e["action"] == "update_plan_models")
-        self.assertEqual((entry["added"], entry["removed"]), (1, 1))
+                         ["old-model", "deepseek-v4-flash"])
+        self.assertFalse(any(e["action"] == "update_plan_models"
+                             for e in report["applied"]))
+        adopt_suggestions(self.app, report, "add_plan_models")
+        self.assertEqual(self.app.subscriptions[0]["models"],
+                         ["old-model", "deepseek-v4-flash", "doubao-seed-2.1-pro"])
 
     def test_llm_output_is_cleaned(self):
         self.patch_fetch("<html><body><ul>"
@@ -937,8 +1051,12 @@ class RefreshPlanModelsTests(unittest.TestCase):
             defaults=dataclasses.replace(self.app.config.defaults,
                                          maintenance_model="gpt-x"))
         self.app._maintenance_llm_call = lambda model, prompt: '["kimi-k3", "00-8", "kimi-k3"]'
-        self.app.run_maintenance("manual")
-        self.assertEqual(self.app.subscriptions[0]["models"], ["kimi-k3"])
+        report = self.app.run_maintenance("manual")
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        items = adopt_suggestions(self.app, report, "add_plan_models")
+        self.assertEqual([s["models"][0] for s in items], ["kimi-k3"])
+        self.assertEqual(self.app.subscriptions[0]["models"],
+                         ["old-model", "kimi-k3"])
 
     def test_llm_failure_falls_back_to_regex(self):
         self.patch_fetch("<html><body><ul>"
@@ -954,11 +1072,12 @@ class RefreshPlanModelsTests(unittest.TestCase):
         self.app._maintenance_llm_call = boom
         report = self.app.run_maintenance("manual")
         # The regex fallback keeps "old-model": losing the LLM must never
-        # shrink the list.
-        self.assertEqual(self.app.subscriptions[0]["models"],
-                         ["old-model", "doubao-seed-2.1-pro"])
-        entry = next(e for e in report["applied"] if e["action"] == "update_plan_models")
-        self.assertEqual(entry["source"], "regex")
+        # shrink the list. New ids are queued for review.
+        self.assertEqual(self.app.subscriptions[0]["models"], ["old-model"])
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_plan_models")
+        self.assertEqual(suggestion["source"], "regex")
+        self.assertEqual(suggestion["models"], ["doubao-seed-2.1-pro"])
         self.assertIn("plan_models_llm", [a["kind"] for a in report["alerts"]])
 
     def test_llm_unparsable_reply_alerts_and_keeps_old_models(self):
@@ -997,10 +1116,19 @@ class RefreshProvidersTests(unittest.TestCase):
                                           encoding="utf-8")
         tmp.close()
         self.path = Path(tmp.name)
-        self.path.write_text(json.dumps(maintenance_config()), encoding="utf-8")
+        config = maintenance_config()
+        config["channels"][0].update({
+            "provider": "volcengine", "mode": "coding",
+            "base_url": "https://ark.example.com/api/coding/v3",
+        })
+        self.path.write_text(json.dumps(config), encoding="utf-8")
         self.app = App(load_config(self.path), config_path=self.path)
         self.app.providers = [providers_registry_fixture()]
         self.app.subscriptions = []
+        patcher = mock.patch.object(
+            maint, "probe_channel", return_value={"ok": True})
+        self.probe = patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.path.unlink(missing_ok=True)
@@ -1021,7 +1149,7 @@ class RefreshProvidersTests(unittest.TestCase):
         maint.fetch_plan_doc = fake
         self.addCleanup(setattr, maint, "fetch_plan_doc", original)
 
-    def test_updates_models_and_writes_overlay(self):
+    def test_queues_models_for_review_and_writes_overlay_after_adoption(self):
         self.patch_fetch("<html><body><ul>"
                          "<li>doubao-seed-2.1-pro</li>"
                          "<li>kimi-k3</li>"
@@ -1029,25 +1157,84 @@ class RefreshProvidersTests(unittest.TestCase):
         report = {"applied": [], "suggestions": [], "alerts": []}
         maint.refresh_providers(self.app, report)
         coding = self.app.providers[0]["modes"]["coding"]
-        # Regex fallback adds but never removes: "old-model" survives.
+        # Regex additions wait for review and "old-model" is never removed.
         merged = ["old-model", "doubao-seed-2.1-pro", "kimi-k3"]
+        self.assertEqual(coding["models"], ["old-model"])
+        self.assertEqual(report["applied"], [])
+        self.assertFalse((self.path.parent / "providers.json").exists())
+        items = adopt_suggestions(self.app, report, "add_provider_models")
+        self.assertEqual({s["models"][0] for s in items},
+                         {"doubao-seed-2.1-pro", "kimi-k3"})
+        self.assertTrue(all(s["provider_id"] == "volcengine"
+                            and s["mode"] == "coding" for s in items))
+        coding = self.app.providers[0]["modes"]["coding"]
         self.assertEqual(coding["models"], merged)
-        entry = next(e for e in report["applied"]
-                     if e["action"] == "update_provider_models")
-        self.assertEqual((entry["added"], entry["removed"]), (2, 0))
-        self.assertEqual(entry["vendor"], "火山引擎方舟")
-        self.assertEqual(entry["mode"], "coding")
-        self.assertIn("新增 2 个", entry["reason"])
-        self.assertIn("火山引擎方舟", entry["reason"])
         overlay = self.path.parent / "providers.json"
         self.assertTrue(overlay.is_file())
         data = json.loads(overlay.read_text(encoding="utf-8"))
         saved = next(p for p in data["providers"] if p["id"] == "volcengine")
         self.assertEqual(saved["modes"]["coding"]["models"], merged)
-        # Reloaded registry (builtin + overlay) sees the refreshed list too.
+        # Reloaded registry (builtin + overlay) sees the adopted list too.
         reloaded = providers_mod.load_providers(self.path.parent)
         saved2 = next(p for p in reloaded if p["id"] == "volcengine")
         self.assertEqual(saved2["modes"]["coding"]["models"], merged)
+
+    def test_plan_instance_pollution_is_removed_from_overlay(self):
+        coding = self.app.providers[0]["modes"]["coding"]
+        coding["models"] = ["ark-code-latest", "coding-plan_cn-beijing_personal"]
+        self.patch_fetch("<html><body><ul><li>ark-code-latest</li></ul></body></html>")
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(coding["models"], ["ark-code-latest"])
+        entry = next(e for e in report["applied"]
+                     if e["action"] == "update_provider_models")
+        self.assertEqual((entry["added"], entry["removed"]), (0, 1))
+
+        self.patch_fetch("<html><body><ul>"
+                         "<li>ark-code-latest</li>"
+                         "<li>coding-plan_cn-beijing_personal</li>"
+                         "</ul></body></html>")
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(coding["models"], ["ark-code-latest"])
+        self.assertFalse(report["applied"])
+
+    def test_new_provider_doc_model_failed_probe_is_review_evidence(self):
+        self.probe.return_value = {
+            "ok": False, "error": "404 UnsupportedModel"}
+        self.patch_fetch("<html><body><ul><li>coding-plan_cn-beijing_personal</li>"
+                         "<li>not-a-real-model</li></ul></body></html>")
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(self.app.providers[0]["modes"]["coding"]["models"],
+                         ["old-model"])
+        self.assertFalse(report["applied"])
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_provider_models")
+        self.assertEqual(suggestion["models"], ["not-a-real-model"])
+        self.assertIn("UnsupportedModel", suggestion["message"])
+        self.assertNotIn("coding-plan_cn-beijing_personal",
+                         str(report["suggestions"]))
+
+    def test_non_chat_candidate_is_not_probed_and_needs_review(self):
+        self.patch_fetch("<html><body><ul><li>doubao-seedream-5-0-pro</li>"
+                         "</ul></body></html>")
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertFalse(self.probe.called)
+        self.assertEqual(self.app.providers[0]["modes"]["coding"]["models"],
+                         ["old-model"])
+        suggestion = report["suggestions"][0]
+        self.assertIn("非对话模型", suggestion["message"])
+
+    def test_empty_extraction_still_purges_plan_instance_pollution(self):
+        coding = self.app.providers[0]["modes"]["coding"]
+        coding["models"] = ["coding-plan_cn-beijing_personal"]
+        self.patch_fetch("<html><body><p>no list</p></body></html>")
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(coding["models"], [])
+        self.assertEqual(len(report["applied"]), 1)
 
     def test_empty_extraction_alerts_and_keeps_data(self):
         self.patch_fetch("<html><body><p>页面里没有模型清单</p></body></html>")
@@ -1072,11 +1259,14 @@ class RefreshProvidersTests(unittest.TestCase):
         report = {"applied": [], "suggestions": [], "alerts": []}
         maint.refresh_providers(self.app, report)
         coding = self.app.providers[0]["modes"]["coding"]
-        self.assertEqual(coding["models"], ["kimi-k3"])  # 00-8 dropped
-        entry = next(e for e in report["applied"]
-                     if e["action"] == "update_provider_models")
-        self.assertEqual(entry["source"], "llm")
-        self.assertTrue((self.path.parent / "providers.json").is_file())
+        self.assertEqual(coding["models"], ["old-model"])  # 00-8 dropped
+        self.assertFalse((self.path.parent / "providers.json").exists())
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_provider_models")
+        self.assertEqual(suggestion["models"], ["kimi-k3"])
+        self.assertEqual(suggestion["source"], "llm")
+        adopt_suggestions(self.app, report, "add_provider_models")
+        self.assertEqual(coding["models"], ["old-model", "kimi-k3"])
 
     def test_llm_removal_vetoed_for_provider_docs(self):
         # Same over-deletion guard for vendor docs: the LLM dropped a model
@@ -1098,6 +1288,40 @@ class RefreshProvidersTests(unittest.TestCase):
                          ["doubao-seed-2.1-pro", "deepseek-v4-flash"])
         self.assertEqual(report["applied"], [])
 
+    def test_plan_llm_single_alias_cannot_delete_working_models(self):
+        # Real incident: the Coding docs/LLM saw only ark-code-latest and the
+        # previous wholesale replacement deleted the other curated models.
+        coding = self.app.providers[0]["modes"]["coding"]
+        coding["models"] = [
+            "ark-code-latest", "glm-5.3", "glm-5.3-flash",
+            "deepseek-v4-pro", "kimi-k3"]
+        self.patch_fetch("<html><body><ul><li>ark-code-latest</li></ul></body></html>")
+        self.app.config = dataclasses.replace(
+            self.app.config,
+            defaults=dataclasses.replace(self.app.config.defaults,
+                                         maintenance_model="gpt-x"))
+        self.app._maintenance_llm_call = lambda model, prompt: '["ark-code-latest"]'
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(coding["models"], [
+            "ark-code-latest", "glm-5.3", "glm-5.3-flash",
+            "deepseek-v4-pro", "kimi-k3"])
+        self.assertEqual(report["applied"], [])
+
+    def test_payg_llm_can_still_confirm_removal(self):
+        payg = self.app.providers[0]["modes"]["payg"]
+        payg["docs_url"] = "https://docs.example.com/payg"
+        payg["models"] = ["old-model", "retired-model"]
+        self.patch_fetch("<html><body><ul><li>old-model</li></ul></body></html>")
+        self.app.config = dataclasses.replace(
+            self.app.config,
+            defaults=dataclasses.replace(self.app.config.defaults,
+                                         maintenance_model="gpt-x"))
+        self.app._maintenance_llm_call = lambda model, prompt: '["old-model"]'
+        report = {"applied": [], "suggestions": [], "alerts": []}
+        maint.refresh_providers(self.app, report)
+        self.assertEqual(payg["models"], ["old-model"])
+
     def test_llm_failure_falls_back_to_regex_for_provider_docs(self):
         self.patch_fetch("<html><body><ul><li>from-regex</li></ul></body></html>")
         self.app.config = dataclasses.replace(
@@ -1112,11 +1336,13 @@ class RefreshProvidersTests(unittest.TestCase):
         report = {"applied": [], "suggestions": [], "alerts": []}
         maint.refresh_providers(self.app, report)
         # Regex fallback never removes: "old-model" survives the LLM outage.
+        # The newly seen id waits for explicit review.
         self.assertEqual(self.app.providers[0]["modes"]["coding"]["models"],
-                         ["old-model", "from-regex"])
-        entry = next(e for e in report["applied"]
-                     if e["action"] == "update_provider_models")
-        self.assertEqual(entry["source"], "regex")
+                         ["old-model"])
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_provider_models")
+        self.assertEqual(suggestion["source"], "regex")
+        self.assertEqual(suggestion["models"], ["from-regex"])
         self.assertIn("provider_models_llm",
                       [a["kind"] for a in report["alerts"]])
 
@@ -1163,8 +1389,10 @@ class RefreshProvidersTests(unittest.TestCase):
             '["doubao-seed-2-0-mini", "kimi-k3"]')
         report = {"applied": [], "suggestions": [], "alerts": []}
         maint.refresh_providers(self.app, report)
-        self.assertEqual(coding["models"],
-                         ["doubao-seed-2.0-mini", "kimi-k3"])
+        self.assertEqual(coding["models"], ["doubao-seed-2.0-mini"])
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_provider_models")
+        self.assertEqual(suggestion["models"], ["kimi-k3"])
 
 
 class ProviderModelsEndpointTests(unittest.TestCase):
@@ -1182,6 +1410,10 @@ class ProviderModelsEndpointTests(unittest.TestCase):
         vendor["modes"]["payg"]["models"] = ["old-model"]
         self.app.providers = [vendor]
         self.app.subscriptions = []
+        patcher = mock.patch.object(
+            maint, "probe_channel", return_value={"ok": True})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def tearDown(self):
         self.path.unlink(missing_ok=True)
@@ -1361,11 +1593,13 @@ class ProviderModelsEndpointTests(unittest.TestCase):
         report = {"applied": [], "suggestions": [], "alerts": []}
         vendor = self.app.providers[0]
         vendor["modes"]["coding"]["docs_url"] = ""  # keep the test offline
+        vendor["modes"]["payg"]["models"] = ["m-a"]
         changed = maint._refresh_provider_mode(
             self.app, vendor, "payg", vendor["modes"]["payg"], report)
-        self.assertTrue(changed)
-        self.assertEqual(vendor["modes"]["payg"]["models"],
-                         ["m-a", "m-b", "m-c"])
+        self.assertFalse(changed)  # additions only, awaiting review
+        self.assertEqual(vendor["modes"]["payg"]["models"], ["m-a"])
+        self.assertEqual({s["models"][0] for s in report["suggestions"]},
+                         {"m-b", "m-c"})
         self.assertEqual(len(calls), 3)
         self.assertIn("page_no=2", calls[1])
         self.assertIn("page_size=100", calls[1])
@@ -1391,18 +1625,18 @@ class ProviderModelsEndpointTests(unittest.TestCase):
                       [a["kind"] for a in report["alerts"]])
         self.assertIn("分页", report["alerts"][0]["message"])
 
-    def test_models_url_refresh_updates_and_persists(self):
+    def test_models_url_refresh_queues_then_persists_after_adoption(self):
         self.patch_models_fetch(
             '{"data":[{"id":"kimi-k3"},{"id":"doubao-seed-2.1-pro"}]}')
-        report = self.refresh()
         mode = self.app.providers[0]["modes"]["payg"]
+        mode["models"] = ["doubao-seed-2.1-pro"]
+        report = self.refresh()
+        self.assertEqual(mode["models"], ["doubao-seed-2.1-pro"])
+        self.assertFalse(report["applied"])
+        items = adopt_suggestions(self.app, report, "add_provider_models")
+        self.assertTrue(all(s["source"] == "api" for s in items))
         self.assertEqual(mode["models"],
                          ["doubao-seed-2.1-pro", "kimi-k3"])
-        entry = next(e for e in report["applied"]
-                     if e["action"] == "update_provider_models")
-        self.assertEqual(entry["source"], "api")
-        self.assertEqual(entry["mode"], "payg")
-        self.assertIn("模型接口", entry["reason"])
         overlay = self.path.parent / "providers.json"
         data = json.loads(overlay.read_text(encoding="utf-8"))
         saved = next(p for p in data["providers"] if p["id"] == "volcengine")
@@ -1414,12 +1648,16 @@ class ProviderModelsEndpointTests(unittest.TestCase):
         # new chat-capable id joined. Both directions alert; the curated
         # subset itself is never rewritten by a fetch (policy, not data).
         mode = self.app.providers[0]["modes"]["payg"]
+        mode["models"] = ["doubao-seed-2.1-pro"]
         mode["free_models"] = ["doubao-seed-2.1-pro", "retired-free"]
         self.patch_models_fetch(
             '{"data":[{"id":"doubao-seed-2.1-pro"},{"id":"hy4-flash"}]}')
         report = self.refresh()
-        self.assertEqual(mode["models"],
-                         ["doubao-seed-2.1-pro", "hy4-flash"])
+        # retired-free is confirmed gone; hy4-flash is only a candidate.
+        self.assertEqual(mode["models"], ["doubao-seed-2.1-pro"])
+        self.assertIn("hy4-flash",
+                      [s["models"][0] for s in report["suggestions"]
+                       if s["kind"] == "add_provider_models"])
         free_alerts = [a for a in report["alerts"]
                        if a["kind"] == "provider_free_models"]
         self.assertEqual(len(free_alerts), 2)
@@ -1473,8 +1711,8 @@ class ProviderModelsEndpointTests(unittest.TestCase):
                          ["old-model"])
 
     def test_models_url_takes_precedence_over_docs_url(self):
-        # API 是权威清单且整体替换（顺带清掉历史文档噪声）；docs 抽取只在
-        # 没有 models_url 时兜底，绝不再反超 API。
+        # API is authoritative for removals; its additions still require
+        # review. Docs extraction never overrides a configured models_url.
         original_doc = maint.fetch_plan_doc
         original_api = maint.fetch_models_json
         vendor = self.app.providers[0]
@@ -1484,18 +1722,18 @@ class ProviderModelsEndpointTests(unittest.TestCase):
             raise AssertionError("docs_url fetch must not run")
 
         def fake_api(url, proxy="", api_key=""):
-            return '{"data": [{"id": "from-api"}]}'
+            return '{"data": [{"id": "from-api"}, {"id": "old-model"}]}'
 
         maint.fetch_plan_doc = fake_doc
         maint.fetch_models_json = fake_api
         self.addCleanup(setattr, maint, "fetch_plan_doc", original_doc)
         self.addCleanup(setattr, maint, "fetch_models_json", original_api)
         report = self.refresh()
-        self.assertEqual(vendor["modes"]["coding"]["models"], ["from-api"])
-        # setUp gives payg a models_url too — it also refreshes from the API
-        self.assertEqual(vendor["modes"]["payg"]["models"], ["from-api"])
-        sources = {e["mode"]: e["source"] for e in report["applied"]}
-        self.assertEqual(sources, {"coding": "api", "payg": "api"})
+        self.assertEqual(vendor["modes"]["coding"]["models"], ["old-model"])
+        self.assertEqual(vendor["modes"]["payg"]["models"], ["old-model"])
+        self.assertEqual({s["mode"] for s in report["suggestions"]},
+                         {"coding", "payg"})
+        self.assertEqual(report["applied"], [])
 
     def test_vendor_id_limits_refresh(self):
         second = providers_registry_fixture()
@@ -1511,11 +1749,15 @@ class ProviderModelsEndpointTests(unittest.TestCase):
         self.addCleanup(setattr, maint, "fetch_plan_doc", original_doc)
         report = {"applied": [], "suggestions": [], "alerts": []}
         maint.refresh_providers(self.app, report, vendor_id="second-vendor")
-        self.assertEqual([e["vendor"] for e in report["applied"]], ["第二厂家"])
+        self.assertEqual(report["applied"], [])
         self.assertEqual(self.app.providers[0]["modes"]["coding"]["models"],
                          ["old-model"])
-        self.assertEqual(second["modes"]["coding"]["models"],
-                         ["old-model", "from-doc"])
+        self.assertEqual(second["modes"]["coding"]["models"], ["old-model"])
+        suggestion = next(s for s in report["suggestions"]
+                          if s["kind"] == "add_provider_models")
+        self.assertEqual(suggestion["provider_id"], "second-vendor")
+        self.assertEqual(suggestion["models"], ["from-doc"])
+        adopt_suggestions(self.app, report, "add_provider_models")
         overlay = self.path.parent / "providers.json"
         data = json.loads(overlay.read_text(encoding="utf-8"))
         self.assertEqual([p["id"] for p in data["providers"]],

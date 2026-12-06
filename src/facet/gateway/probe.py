@@ -427,6 +427,7 @@ NON_CHAT_PATTERNS = (
     "embed", "reward", "rerank", "clip", "riva", "guard", "content-safety",
     "parse", "detector", "diffusion", "kosmos", "deplot", "fuyu", "neva",
     "vila", "transcribe", "tts", "asr", "speech", "whisper", "ocr",
+    "seedream", "seedance",
 )
 
 

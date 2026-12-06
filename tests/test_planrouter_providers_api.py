@@ -232,6 +232,28 @@ class ProviderEndpointTests(unittest.TestCase):
         status, _ = self.send("/api/providers/maintain", {})
         self.assertEqual(status, 401)
 
+    def test_registry_model_adoption_requires_admin_and_validates_target(self):
+        self.send("/api/providers", vendor_payload(), self.admin)
+        suggestion = {"kind": "add_provider_models", "provider_id": "acme",
+                      "mode": "payg", "models": ["acme-new"]}
+        status, _ = self.send("/api/maintenance/apply", suggestion)
+        self.assertEqual(status, 401)
+        status, data = self.send("/api/maintenance/apply", suggestion, self.admin)
+        self.assertEqual(status, 200)
+        self.assertEqual(data["added"], ["acme-new"])
+        status, data = self.send("/api/providers", headers=self.admin)
+        acme = next(p for p in data["providers"] if p["id"] == "acme")
+        self.assertEqual(acme["modes"]["payg"]["models"],
+                         ["acme-small", "acme-new"])
+
+        bad = dict(suggestion, models=["coding-plan_cn-beijing_personal"])
+        status, _ = self.send("/api/maintenance/apply", bad, self.admin)
+        self.assertEqual(status, 400)
+        missing = dict(suggestion, subscription_id="does-not-exist",
+                       kind="add_plan_models")
+        status, _ = self.send("/api/maintenance/apply", missing, self.admin)
+        self.assertEqual(status, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

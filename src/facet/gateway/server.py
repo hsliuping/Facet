@@ -3210,7 +3210,10 @@ class App:
             models = []
         report["extraction"] = "llm" if models else "regex"
         maint.refresh_providers(self, report, vendor_id=vendor_id)
+        report["trigger"] = "provider_manual"
         report["finished_at"] = time.time()
+        report["channels_total"] = len(self.config.channels)
+        self._record_maintenance(report)
         return report
 
     # ------------------------------------------------------- config management
@@ -4306,8 +4309,11 @@ class App:
                 # mapping until the next sweep (paid channels included).
                 maint.verify_repoints(self, report)
 
-        maint.refresh_plan_models(self, report)
-        maint.refresh_providers(self, report)
+        # Scheduled runs must not spend chat tokens re-probing candidates
+        # that are still awaiting review. Manual refresh requests do probe.
+        verify_candidates = trigger == "manual"
+        maint.refresh_plan_models(self, report, verify=verify_candidates)
+        maint.refresh_providers(self, report, verify=verify_candidates)
 
         usage = None
         if self.usage is not None:
@@ -5369,9 +5375,14 @@ class App:
         return maint.retest_failed_models(self)
 
     def apply_maintenance_suggestion(self, payload) -> dict:
-        """One-click apply for `add_model` suggestions: map the model verbatim."""
+        """Adopt channel mappings or reviewed plan/registry model candidates."""
         if not isinstance(payload, dict):
             raise ValueError("body 必须是对象")
+        kind = str(payload.get("kind") or "add_model")
+        if kind == "add_provider_models":
+            return self.apply_provider_model_suggestion(payload)
+        if kind == "add_plan_models":
+            return self.apply_plan_model_suggestion(payload)
         channel_name = payload.get("channel")
         models = payload.get("models")
         if isinstance(models, str):
@@ -5403,6 +5414,69 @@ class App:
             self.apply_config(raw)
         return {"ok": True, "channel": channel_name,
                 "models": [m.strip() for m in models]}
+
+    @staticmethod
+    def _review_models(payload) -> list[str]:
+        models = payload.get("models")
+        if isinstance(models, str):
+            models = [models]
+        if not isinstance(models, list) or not models:
+            raise ValueError("需要 models（待审核模型名数组）")
+        cleaned: list[str] = []
+        for model in models:
+            name = str(model or "").strip()
+            if not name:
+                raise ValueError("模型名必须是非空字符串")
+            if maint._is_plan_instance_id(name):
+                raise ValueError(f"{name} 是套餐/地域实例标识，不是模型")
+            if name not in cleaned:
+                cleaned.append(name)
+        return cleaned
+
+    def apply_provider_model_suggestion(self, payload) -> dict:
+        """Explicitly adopt reviewed ids into one vendor billing mode."""
+        provider_id = str(payload.get("provider_id") or "").strip()
+        mode_key = str(payload.get("mode") or "").strip()
+        models = self._review_models(payload)
+        provider = next((p for p in self.providers
+                         if str(p.get("id") or "") == provider_id), None)
+        if provider is None:
+            raise ValueError(f"厂家 {provider_id or '—'} 不存在")
+        mode = (provider.get("modes") or {}).get(mode_key)
+        if not isinstance(mode, dict):
+            raise ValueError(f"厂家 {provider_id} 的模式 {mode_key or '—'} 不存在")
+        current = [str(m) for m in mode.get("models") or []]
+        added = [m for m in models if m not in current]
+        if added:
+            mode["models"] = current + added
+            if self.config_path:
+                # save_overlay keeps a .bak; it is the registry equivalent of
+                # the config snapshot taken before channel adoption.
+                providers_mod.save_overlay(self.config_path.parent, [provider])
+            self.providers = providers_mod.load_providers(
+                self.config_path.parent if self.config_path else None)
+        return {"ok": True, "kind": "add_provider_models",
+                "provider_id": provider_id, "mode": mode_key,
+                "models": models, "added": added}
+
+    def apply_plan_model_suggestion(self, payload) -> dict:
+        """Explicitly adopt reviewed ids into one subscription record."""
+        subscription_id = str(payload.get("subscription_id") or "").strip()
+        models = self._review_models(payload)
+        record = next((r for r in self.subscriptions
+                       if str(r.get("id") or "") == subscription_id), None)
+        if record is None:
+            raise ValueError("订阅不存在或已删除，请刷新后重试")
+        current = [str(m) for m in record.get("models") or []]
+        added = [m for m in models if m not in current]
+        if added:
+            record["models"] = current + added
+            if self.subscriptions_path:
+                subs.save_file(self.subscriptions_path, self.subscriptions,
+                               self.subscription_settings)
+        return {"ok": True, "kind": "add_plan_models",
+                "subscription_id": subscription_id,
+                "models": models, "added": added}
 
     # ------------------------------------------------------- suggestions
     def _load_ignored_suggestions(self) -> list[str]:

@@ -33,9 +33,10 @@ from urllib.request import Request
 
 from . import providers as providers_mod
 from . import benchmarks as benchmarks_mod
+from . import subscriptions as subs
 from .mode_meta import free_kind_of
 from .core import AUTO_MODEL, QUOTA_MARKERS, open_with_proxy
-from .probe import is_chat_model, is_free_model
+from .probe import is_chat_model, is_free_model, probe_channel
 
 JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 PLAN_LIST_BLOCK = re.compile(r"\[.*\]", re.DOTALL)
@@ -54,6 +55,19 @@ PLAN_NOISE_RE = re.compile(
     r"|[\w-]+\.(?:json|js|ts|md|txt|py|sh|ya?ml|toml|ini|cfg|html?|css"
     r"|com|cn|io|ai|org|net|dev|app|so|me|gov|edu|xyz|cloud|tech)")
 PLAN_MODEL_STOPWORDS = frozenset({"coding-plan", "agent-plan", "k-12"})
+# Plan product/instance ids copied from console URLs or API examples. They
+# are slugs, but they name a subscription/region/edition rather than a model:
+#   coding-plan_cn-beijing_personal
+#   agent-plan_cn-beijing_enterprise
+# Requiring both a plan token and a region/edition marker avoids rejecting
+# legitimate model names that merely contain "plan".
+PLAN_PRODUCT_RE = re.compile(
+    r"(?:^|[._-])(?:coding|agent|token|team|enterprise)?[-_]?plan(?:$|[._-])",
+    re.IGNORECASE)
+PLAN_INSTANCE_MARKER_RE = re.compile(
+    r"(?:^|[._-])(?:cn|ap|eu|us)-[a-z0-9]+(?:$|[._-])"
+    r"|(?:^|[._-])(?:personal|individual|enterprise|business)(?:$|[._-])",
+    re.IGNORECASE)
 # Bare version strings from release notes or page chrome ("v0.21.6", "2.1.0").
 VERSION_RE = re.compile(r"v?\d+(?:[._-]\d+)+$|^v\d+$")
 
@@ -365,7 +379,10 @@ def suggestion_signature(s: dict) -> str:
     """
     kind = str(s.get("kind") or "")
     channel = str(s.get("channel") or "")
-    source = str(s.get("source") or "")
+    # Registry candidates keep one identity across LLM/regex/API extraction;
+    # otherwise switching extractors would make an ignored item reappear.
+    source = ("" if kind in ("add_provider_models", "add_plan_models")
+              else str(s.get("source") or ""))
     models = sorted(str(m) for m in (s.get("models") or []) if m)
     if models:
         basis = ",".join(models)
@@ -373,8 +390,14 @@ def suggestion_signature(s: dict) -> str:
         basis = ""
     else:
         basis = str(s.get("message") or "")[:120]
-    return hashlib.sha1(
-        f"{kind}|{channel}|{source}|{basis}".encode("utf-8")).hexdigest()
+    scope = str(s.get("mode") or s.get("subscription_id") or "")
+    identity = f"{kind}|{channel}|{source}|{basis}"
+    if scope:
+        # Same model can be suggested for coding and agent modes; ignoring
+        # one must not hide the other. Existing channel suggestions keep
+        # their old signature because they have no scope segment.
+        identity += f"|{scope}"
+    return hashlib.sha1(identity.encode("utf-8")).hexdigest()
 
 
 # ------------------------------------------------------- plan model refresh
@@ -447,7 +470,8 @@ def extract_plan_models(text: str) -> list[str]:
                     or "http" in token or "://" in token or "/" in token:
                 continue
             if token in PLAN_MODEL_STOPWORDS or PLAN_NOISE_RE.fullmatch(token) \
-                    or VERSION_RE.fullmatch(token) or _is_common_phrase(token):
+                    or VERSION_RE.fullmatch(token) or _is_common_phrase(token) \
+                    or _is_plan_instance_id(token):
                 continue
             if not re.search(r"[a-z]", token):
                 # Bare numbers / version fragments picked up from page chrome.
@@ -534,6 +558,14 @@ def _is_common_phrase(token: str) -> bool:
     return all(p in PLAN_COMMON_WORDS for p in parts)
 
 
+def _is_plan_instance_id(value) -> bool:
+    """True for subscription product/region ids, never ordinary model ids."""
+    name = str(value or "").strip()
+    return bool(name
+                and PLAN_PRODUCT_RE.search(name)
+                and PLAN_INSTANCE_MARKER_RE.search(name))
+
+
 def clean_plan_models(ids) -> list[str]:
     """Dedupe model ids and drop ones that cannot be model names.
 
@@ -556,6 +588,8 @@ def clean_plan_models(ids) -> list[str]:
             continue
         lowered = name.lower()
         if PLAN_NOISE_RE.fullmatch(lowered) or VERSION_RE.fullmatch(lowered):
+            continue
+        if _is_plan_instance_id(name):
             continue
         if "/" in name:
             # Vendor-scoped ids are real ("anthropic/claude-fable-5", and
@@ -629,13 +663,105 @@ def extract_doc_models(app, doc_text: str, label: str, kind: str,
     return clean_plan_models(extract_plan_models(doc_text)), "regex"
 
 
-def refresh_plan_models(app, report: dict) -> None:
+def _probe_payload(channel, base_url: str = "") -> dict:
+    """Standalone probe input; never includes unrelated channel mappings."""
+    return {
+        "name": getattr(channel, "name", "") or "maintenance",
+        "protocol": getattr(channel, "protocol", "openai"),
+        "base_url": base_url or getattr(channel, "base_url", ""),
+        "api_key": getattr(channel, "api_key", "") or "",
+        "upstream_path": getattr(channel, "upstream_path", None),
+        "proxy": getattr(channel, "proxy", "") or "",
+        "models": {"ping": "ping"},
+    }
+
+
+def _verify_doc_candidates(app, *, provider_id: str, mode_key: str, base_url: str,
+                           candidates: list[str], channels=None,
+                           enabled: bool = True) -> dict[str, str]:
+    """Best-effort chat probe for review evidence; never writes the registry.
+
+    Returns model -> "verified"/failure detail. Existing ids are not probed.
+    A missing channel or a transient/entitlement error is only evidence for
+    the operator, not proof that the documented id is invalid.
+    """
+    fresh = list(dict.fromkeys(str(m) for m in candidates if str(m).strip()))
+    outcomes: dict[str, str] = {}
+    if not enabled:
+        return {m: "定时刷新未试通；采纳前可人工验证" for m in fresh}
+    if channels is None:
+        channels = []
+        wanted = base_url.rstrip("/")
+        for channel in getattr(getattr(app, "config", None), "channels", None) or []:
+            if getattr(channel, "provider", "") != provider_id \
+                    or not getattr(channel, "api_key", ""):
+                continue
+            if mode_key and getattr(channel, "mode", "") not in ("", mode_key):
+                continue
+            # A coding model must be proved on the coding endpoint; another
+            # billing mode may have different entitlements.
+            if wanted and channel.base_url.rstrip("/") != wanted:
+                continue
+            channels.append(channel)
+    channels = [c for c in channels if getattr(c, "api_key", "")]
+    for model in fresh:
+        if not is_chat_model(model):
+            outcomes[model] = "未试通：非对话模型，需按模态人工验证"
+            continue
+        if not channels:
+            outcomes[model] = "未试通：没有同套餐、同端点的可用渠道"
+            continue
+        last_error = "没有可用渠道"
+        for channel in channels:
+            result = probe_channel(_probe_payload(channel, base_url), model,
+                                   timeout=20.0)
+            if result.get("ok"):
+                outcomes[model] = "已试通"
+                break
+            last_error = str(result.get("error") or result.get("hint") or "探测失败")[:220]
+        else:
+            outcomes[model] = "未试通：" + last_error
+    return outcomes
+
+
+def _suggest_registry_models(report: dict, *, kind: str, channel: str,
+                             provider_id: str = "", mode_key: str = "",
+                             subscription_id: str = "", label: str,
+                             models: list[str], source: str,
+                             verification: dict[str, str] | None = None) -> None:
+    """Queue new plan/registry ids for explicit operator adoption.
+
+    These suggestions use the same ignore/adopt UI as channel add_model
+    suggestions, but carry their registry/subscription target. Nothing here
+    mutates the provider overlay or subscription record.
+    """
+    if not models:
+        return
+    verification = verification or {}
+    target = f"{provider_id}:{mode_key}" if provider_id else subscription_id
+    for model in dict.fromkeys(str(m) for m in models if str(m).strip()):
+        detail = verification.get(model, "待人工确认")
+        report.setdefault("suggestions", []).append({
+            "kind": kind,
+            "channel": channel,
+            "provider_id": provider_id,
+            "mode": mode_key,
+            "subscription_id": subscription_id,
+            "models": [model],
+            "source": source,
+            "target": target,
+            "message": f"{label} 候选模型 {model} 需审核后加入（{detail}）",
+        })
+
+
+def refresh_plan_models(app, report: dict, verify: bool = True) -> None:
     """Refresh each subscription's plan model list from its documentation URL.
 
-    Fetch failures keep the old list and land in the report alerts; a changed
-    list is written back onto the in-memory subscription record and reported
-    as applied (which also lands in maintenance.jsonl via the caller).
+    Fetch failures keep the old list and land in the report alerts; confirmed
+    removals are written back to ``subscriptions.json``. New ids from docs or
+    the vendor API become review suggestions; probe results are evidence only.
     """
+    changed_records = 0
     for record in app.subscriptions:
         url = str(record.get("models_url") or "").strip()
         if not url:
@@ -651,39 +777,53 @@ def refresh_plan_models(app, report: dict) -> None:
             continue
         extracted, source = extract_doc_models(
             app, text, label, "plan_models_llm", report)
-        if not extracted:
+        old = [str(m).strip() for m in record.get("models") or [] if str(m).strip()]
+        polluted = [m for m in old if _is_plan_instance_id(m)]
+        if not extracted and not polluted:
             continue
-        old = [str(m) for m in record.get("models") or []]
-        new = [str(m).strip() for m in extracted if str(m).strip()]
-        added = [m for m in new if m not in old]
-        removed = [m for m in old if m not in new]
-        if source == "regex":
-            # The regex fallback is noisy: it can miss real ids (a table-only
-            # page yields a subset), so it may add but never remove. Removing
-            # models needs the confirmed LLM extraction.
-            new = old + added
-            removed = []
-        elif removed:
-            # LLM over-deletion guard: an id the LLM dropped that still
-            # appears verbatim in the doc it just read was very likely
-            # hallucinated away (a missed table row) — keep it this round.
-            kept = [m for m in removed if _doc_still_lists(text, m)]
-            if kept:
-                removed = [m for m in removed if m not in kept]
-                new = new + kept
-        if not new or (not added and not removed):
+        new = clean_plan_models(extracted)
+        candidates = [m for m in new if m not in old]
+        # A subscription's model list is a curated entitlement/policy list.
+        # Docs are often partial, so never infer removals from their absence;
+        # only recognized plan-instance pollution is removed automatically.
+        new = [m for m in old if m not in polluted]
+        removed = list(polluted)
+        verification = _verify_doc_candidates(
+            app, provider_id="", mode_key="", base_url="",
+            candidates=candidates if source != "api" else [],
+            channels=app._linked_channels(record), enabled=verify)
+        if source == "api":
+            verification = {m: "厂家 /models 已返回，待人工采纳" for m in candidates}
+        vendor_label = app.subscription_label(record)
+        _suggest_registry_models(
+            report, kind="add_plan_models",
+            channel=", ".join(app.subscription_channels(record)) or vendor_label,
+            subscription_id=str(record.get("id") or ""), label=label,
+            models=candidates, source=source, verification=verification)
+        if not removed:
             continue
         record["models"] = new
-        label = app.subscription_label(record)
+        changed_records += 1
+        label = vendor_label
         report["applied"].append({
             "channel": ", ".join(app.subscription_channels(record)) or label,
             "action": "update_plan_models",
             "vendor": label,
             "plan": record.get("plan") or "",
             "models": new,
-            "added": len(added), "removed": len(removed), "source": source,
-            "reason": f"套餐文档更新模型清单：新增 {len(added)} 个、移除 {len(removed)} 个（来源 {source}）",
+            "added": 0, "removed": len(removed), "source": source,
+            "reason": f"套餐清单移除 {len(removed)} 个旧模型/污染项（来源 {source}）；"
+                      f"{len(candidates)} 个新增候选待审核",
         })
+    if changed_records and getattr(app, "subscriptions_path", None):
+        try:
+            subs.save_file(app.subscriptions_path, app.subscriptions,
+                           app.subscription_settings)
+        except OSError as exc:
+            report["alerts"].append({
+                "channel": "", "kind": "subscriptions_write",
+                "message": f"写入订阅模型清单失败（{str(exc)[:160]}），本次变更仅在内存生效",
+            })
 
 
 def fetch_models_json(url: str, proxy: str = "", api_key: str = "") -> str:
@@ -804,7 +944,7 @@ def _channel_for_provider(app, provider_id: str, base_url: str = ""):
 
 
 def _refresh_provider_mode(app, provider: dict, mode_key: str,
-                           mode: dict, report: dict) -> bool:
+                           mode: dict, report: dict, verify: bool = True) -> bool:
     """Refresh one registry mode's model list in place.
 
     When a models_url JSON endpoint exists it is authoritative and runs
@@ -894,13 +1034,15 @@ def _refresh_provider_mode(app, provider: dict, mode_key: str,
                     "channel": "", "kind": "provider_models_empty",
                     "message": f"未能从厂家文档提取出模型清单：{label}，保留原模型清单",
                 })
-                extracted = None
-            else:
-                where = "文档"
+                # An empty extraction still permits removal of already-known
+                # non-model pollution; ordinary ids remain protected below.
+                extracted = []
+            where = "文档"
     if extracted is None:  # no models_url and docs failed — keep the old list
         return False
 
-    old = [str(m) for m in mode.get("models") or []]
+    old = [str(m).strip() for m in mode.get("models") or [] if str(m).strip()]
+    polluted = [m for m in old if _is_plan_instance_id(m)]
     new = [str(m).strip() for m in extracted if str(m).strip()]
     # LLM extraction occasionally rewrites separators (doubao-seed-2.0-mini ->
     # doubao-seed-2-0-mini). Since ``mode["models"]`` is replaced wholesale, a
@@ -912,36 +1054,75 @@ def _refresh_provider_mode(app, provider: dict, mode_key: str,
     for m in new:
         canonical = old_norm.get(_normalize_model_id(m))
         normalized.append(canonical if canonical else m)
-    new = normalized
-    added = [m for m in new if m not in old]
+    if source == "api":
+        # The vendor's own catalog is authoritative; doc prose heuristics
+        # must not reject valid API ids (for example a bare "openrouter/auto").
+        new = list(dict.fromkeys(normalized))
+    else:
+        new = clean_plan_models(normalized)
+    candidates = [m for m in new if m not in old]
     removed = [m for m in old if m not in new]
-    if source == "regex":
-        # Regex doc extraction is the noisiest source (doc sidebars yield
-        # tokens like "agent."): it may add but never remove. Removing models
-        # needs a confirmed LLM extraction or the vendor's own models API.
-        new = old + added
-        removed = []
-    elif source == "llm" and removed:
+    # Coding/agent plans expose only an alias or a partial marketing table
+    # through docs and /models. Absence from that response is NOT evidence
+    # that a model left the plan. Keep every curated model unless it is a
+    # recognized plan-instance artifact; explicit removal is a human action.
+    plan_curated = mode_key not in ("", "payg")
+    if plan_curated:
+        new = [m for m in old if m not in polluted]
+        removed = list(polluted)
+        text = text or ""
+    if source == "llm" and removed:
         # LLM over-deletion guard (docs source only): an id the LLM dropped
         # that still appears verbatim in the doc it just read was very likely
         # hallucinated away (a missed table row) — keep it this round.
-        kept = [m for m in removed if _doc_still_lists(text or "", m)]
+        # A known plan/product instance id is pollution, not a model to keep.
+        kept = [m for m in removed
+                if m not in polluted and _doc_still_lists(text or "", m)]
         if kept:
             removed = [m for m in removed if m not in kept]
             new = new + kept
-    if not added and not removed:
+    # Keep the confirmed upstream set for free-policy drift alerts even
+    # though additions themselves are not written before adoption.
+    upstream_models = list(new)
+    if source == "regex" or (source == "llm" and not new):
+        # Empty/invalid extraction and regex subsets cannot wipe the curated
+        # list; only recognized non-model plan-instance ids are purged.
+        new = [m for m in old if m not in polluted]
+    else:
+        # Every upstream addition is a suggestion until a human adopts it,
+        # including from the vendor /models API. Existing ids may be removed
+        # by a trusted LLM/API refresh subject to the guards above.
+        new = [m for m in new if m in old]
+        if source == "llm" and candidates and not new:
+            new = [m for m in old if m not in polluted]
+    removed = [m for m in old if m not in new]
+    if source == "api":
+        verification = {m: "厂家 /models 已返回，待人工采纳" for m in candidates}
+    else:
+        verification = _verify_doc_candidates(
+            app, provider_id=str(provider.get("id") or ""),
+            mode_key=mode_key, base_url=str(mode.get("base_url") or ""),
+            candidates=candidates, enabled=verify)
+    _suggest_registry_models(
+        report, kind="add_provider_models",
+        channel=str(provider.get("id") or ""),
+        provider_id=str(provider.get("id") or ""), mode_key=mode_key,
+        label=label, models=candidates, source=source,
+        verification=verification)
+    if source in ("api", "llm"):
+        _reconcile_free_models(mode, upstream_models, candidates, label, report)
+    if not removed:
         return False
     mode["models"] = new
-    if source in ("api", "llm"):
-        _reconcile_free_models(mode, new, added, label, report)
     report["applied"].append({
         "channel": provider.get("id") or "",
         "action": "update_provider_models",
         "vendor": provider.get("name") or "",
         "mode": mode_key,
         "models": new,
-        "added": len(added), "removed": len(removed), "source": source,
-        "reason": f"厂家{where}更新模型清单：{label} 新增 {len(added)} 个、移除 {len(removed)} 个",
+        "added": 0, "removed": len(removed), "source": source,
+        "reason": f"厂家{where}移除 {len(removed)} 个模型：{label}；"
+                  f"{len(candidates)} 个新增候选待审核",
     })
     return True
 
@@ -980,7 +1161,8 @@ def _reconcile_free_models(mode: dict, new_models: list[str],
         })
 
 
-def refresh_providers(app, report: dict, vendor_id=None) -> None:
+def refresh_providers(app, report: dict, vendor_id=None,
+                      verify: bool = True) -> None:
     """Refresh registry modes' model lists from docs_url / models_url.
 
     For every vendor mode that exposes a docs_url the LLM extraction runs
@@ -1001,7 +1183,8 @@ def refresh_providers(app, report: dict, vendor_id=None) -> None:
         for mode_key, mode in (provider.get("modes") or {}).items():
             if not isinstance(mode, dict):
                 continue
-            if _refresh_provider_mode(app, provider, mode_key, mode, report) \
+            if _refresh_provider_mode(app, provider, mode_key, mode, report,
+                                      verify=verify) \
                     and not any(p is provider for p in changed):
                 changed.append(provider)
     if not changed:
