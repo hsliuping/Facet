@@ -25,6 +25,32 @@ _FINISH_TO_STOP = {"stop": "end_turn", "length": "max_tokens", "tool_calls": "to
 _STOP_TO_FINISH = {"end_turn": "stop", "max_tokens": "length", "tool_use": "tool_calls",
                    "stop_sequence": "stop"}
 
+# Claude Code / Responses 的 effort 档位 → OpenAI chat 的 reasoning_effort。
+# 取各上游档位的交集（low/medium/high）：xhigh/max 只有 DeepSeek（官方自动
+# 归一为 high）、GLM-5.2+ 等少数实现接受，直发原值会在多数 OpenAI 兼容
+# 上游 400；降档到 high 是「注入即合法」的保守取舍。
+EFFORT_TO_OPENAI = {
+    "low": "low", "medium": "medium", "high": "high",
+    "xhigh": "high", "max": "high",
+}
+
+
+def effort_from_anthropic(body: dict) -> str | None:
+    """Claude Code 的 effort 意图：output_config.effort（beta 头随附）。
+
+    thinking 显式关闭时返回 None —— 关思考的请求不该再带思考档位，
+    两个意图矛盾时 disabled 优先。其余 thinking 形态（enabled/budget）
+    不在本映射范围：各上游的思考开关参数异构，本期只做档位。
+    """
+    cfg = body.get("output_config")
+    effort = cfg.get("effort") if isinstance(cfg, dict) else None
+    if not effort:
+        return None
+    thinking = body.get("thinking")
+    if isinstance(thinking, dict) and thinking.get("type") == "disabled":
+        return None
+    return str(effort).strip().lower()
+
 
 def _text_of(content) -> str:
     if isinstance(content, str):

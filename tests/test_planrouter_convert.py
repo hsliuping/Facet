@@ -13,8 +13,8 @@ from pathlib import Path
 from unittest import mock
 
 from facet.gateway.convert import (
-    DEFAULT_MAX_TOKENS, convert_request, convert_response, inject_system,
-    stream_converter,
+    DEFAULT_MAX_TOKENS, EFFORT_TO_OPENAI, convert_request, convert_response,
+    effort_from_anthropic, inject_system, stream_converter,
 )
 from facet.gateway.core import ANTHROPIC, OPENAI, load_config
 from facet.gateway.server import App
@@ -213,6 +213,48 @@ class RequestConversionTests(unittest.TestCase):
         self.assertEqual(json.loads(back["messages"][2]["tool_calls"][0]["function"]["arguments"]),
                          {"city": "Paris"})
         self.assertEqual(back["messages"][3]["tool_call_id"], "call_1")
+
+
+class EffortConversionTests(unittest.TestCase):
+    """EFFORT_TO_OPENAI 映射与 effort_from_anthropic 提取（跨协议档位转发）。"""
+
+    def test_mapping_covers_all_client_levels(self):
+        # Claude Code 的 effortLevel 校验列表是 low/medium/high/xhigh；
+        # CLAUDE_CODE_EXTRA_BODY 还能塞 max。超集档位统一降档到 high。
+        self.assertEqual(EFFORT_TO_OPENAI, {
+            "low": "low", "medium": "medium", "high": "high",
+            "xhigh": "high", "max": "high",
+        })
+
+    def test_extract_from_output_config(self):
+        self.assertEqual(effort_from_anthropic(
+            {"output_config": {"effort": "high"}}), "high")
+
+    def test_extract_normalizes_case_and_whitespace(self):
+        self.assertEqual(effort_from_anthropic(
+            {"output_config": {"effort": "  XHigh "}}), "xhigh")
+
+    def test_missing_output_config_is_none(self):
+        self.assertIsNone(effort_from_anthropic({"messages": []}))
+        self.assertIsNone(effort_from_anthropic({"output_config": {}}))
+        self.assertIsNone(effort_from_anthropic(
+            {"output_config": "not a dict", "effort": "high"}))
+
+    def test_unknown_level_still_returned_gate_drops_it(self):
+        # 未知档位原样返回：注入与否由 _forward 的 EFFORT_TO_OPENAI 查表决定，
+        # 提取层不替门禁做决定。
+        self.assertEqual(effort_from_anthropic(
+            {"output_config": {"effort": "turbo"}}), "turbo")
+
+    def test_thinking_disabled_suppresses_effort(self):
+        body = {"output_config": {"effort": "xhigh"},
+                "thinking": {"type": "disabled"}}
+        self.assertIsNone(effort_from_anthropic(body))
+
+    def test_thinking_enabled_keeps_effort(self):
+        body = {"output_config": {"effort": "low"},
+                "thinking": {"type": "enabled", "budget_tokens": 1024}}
+        self.assertEqual(effort_from_anthropic(body), "low")
 
 
 class ResponseConversionTests(unittest.TestCase):
@@ -696,6 +738,120 @@ class CrossProtocolForwardTests(unittest.TestCase):
             app._completion(h, OPENAI, raw)
         sent = fwd.call_args[0][4]
         self.assertEqual(sent["messages"], [{"role": "user", "content": "hi"}])
+
+
+class EffortForwardTests(unittest.TestCase):
+    """effort 档位 → reasoning_effort 的门禁注入（anthropic 客户端 → openai 渠道）。"""
+
+    def setUp(self):
+        self.app = App(load_config(write_config(BASE)))
+        self.channel = self.app.config.channel("plan-a")
+        self.captured: dict = {}
+
+    def forward(self, body, channel=None, protocol=ANTHROPIC, app=None):
+        def fake_open(req, timeout, proxy=""):
+            self.captured["body"] = json.loads(req.data)
+            return _JsonResp({
+                "id": "c1", "model": "model-a",
+                "choices": [{"message": {"role": "assistant", "content": "ok"},
+                             "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1},
+            })
+
+        app = app or self.app
+        h = _CaptureHandler()
+        with mock.patch("facet.gateway.server.open_with_proxy", side_effect=fake_open):
+            error = app._forward(h, protocol, channel or app.config.channel("plan-a"),
+                                 "model-a", body, 0, False)
+        self.assertIsNone(error)
+        return self.captured["body"]
+
+    def with_facts(self, reasoning):
+        """registry 门禁返回固定 reasoning 值；available=False 模拟无表。"""
+        record = {"reasoning": reasoning} if reasoning is not None else {}
+        snap = mock.Mock(available=record != {}, record=lambda key: record,
+                         resolve=lambda name: "prov/model" if record else None)
+        return mock.patch("facet.gateway.server.facts_mod.snapshot", return_value=snap)
+
+    def test_effort_reaches_openai_wire(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "max_tokens": 64,
+                "output_config": {"effort": "xhigh"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(True):
+            sent = self.forward(body, app=app)
+        self.assertEqual(sent["reasoning_effort"], "high")
+
+    def test_suppressed_for_non_reasoning_model(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "output_config": {"effort": "high"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(False):
+            sent = self.forward(body, app=app)
+        self.assertNotIn("reasoning_effort", sent)
+
+    def test_suppressed_when_registry_unavailable(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "output_config": {"effort": "high"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(None):
+            sent = self.forward(body, app=app)
+        self.assertNotIn("reasoning_effort", sent)
+
+    def test_channel_false_overrides_defaults(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        data["channels"][0]["reasoning_effort"] = False
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "output_config": {"effort": "high"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(True):
+            sent = self.forward(body, app=app)
+        self.assertNotIn("reasoning_effort", sent)
+
+    def test_channel_true_forces_injection(self):
+        data = json.loads(json.dumps(BASE))
+        data["channels"][0]["reasoning_effort"] = True
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "output_config": {"effort": "low"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(False):
+            sent = self.forward(body, app=app)
+        self.assertEqual(sent["reasoning_effort"], "low")
+
+    def test_defaults_off_keeps_legacy_behavior(self):
+        # 向后兼容锚点：默认配置（未提开关）+ 带 output_config 的请求，
+        # 上游看到的 body 与旧版完全一致（无 reasoning_effort）。
+        body = {"model": "auto", "output_config": {"effort": "xhigh"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(True):
+            sent = self.forward(body)
+        self.assertNotIn("reasoning_effort", sent)
+
+    def test_thinking_disabled_suppresses_injection(self):
+        data = json.loads(json.dumps(BASE))
+        data["defaults"] = {"forward_reasoning_effort": True}
+        app = App(load_config(write_config(data)))
+        body = {"model": "auto", "output_config": {"effort": "high"},
+                "thinking": {"type": "disabled"},
+                "messages": [{"role": "user", "content": "hi"}]}
+        with self.with_facts(True):
+            sent = self.forward(body, app=app)
+        self.assertNotIn("reasoning_effort", sent)
+
+    def test_openai_client_reasoning_effort_untouched(self):
+        # openai 客户端自己写的 reasoning_effort 是直发参数（同协议透传），
+        # 网关不删也不增；无 effort 意图时同样不注入。
+        body = {"model": "auto", "reasoning_effort": "minimal",
+                "messages": [{"role": "user", "content": "hi"}]}
+        sent = self.forward(body, protocol=OPENAI)
+        self.assertEqual(sent["reasoning_effort"], "minimal")
 
 
 if __name__ == "__main__":

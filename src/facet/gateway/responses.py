@@ -8,6 +8,9 @@ Known limits (documented in router.template.json): non-function tools such as
 `web_search` are dropped, reasoning items are flattened to text, and
 `previous_response_id` / the compaction endpoint are not supported. Codex does
 not use `previous_response_id`, so its stateless agent loop works as-is.
+`reasoning.effort` is not passed through as an object: the effort level is
+mapped onto the chat upstream's `reasoning_effort` (gated), and echoed back
+in the response object's reasoning field; `summary`/`exclude` keys are dropped.
 """
 from __future__ import annotations
 
@@ -209,7 +212,8 @@ def _cached_tokens(usage: dict) -> int:
 
 def build_response(model: str, response_id: str, created_at: int,
                    output: list[dict], usage: dict | None = None,
-                   status: str = "completed") -> dict:
+                   status: str = "completed",
+                   reasoning_effort: str | None = None) -> dict:
     usage = usage or {}
     cached = _cached_tokens(usage)
     return {
@@ -232,7 +236,9 @@ def build_response(model: str, response_id: str, created_at: int,
         "previous_response_id": None,
         "store": False,
         "truncation": "disabled",
-        "reasoning": {"effort": None, "summary": None},
+        # 请求里 reasoning.effort 的回显（网关已把它映射为上游的
+        # reasoning_effort）；没带 effort 的请求保持 None。
+        "reasoning": {"effort": reasoning_effort, "summary": None},
         "usage": {
             "input_tokens": int(usage.get("prompt_tokens") or usage.get("input_tokens") or 0),
             "input_tokens_details": {"cached_tokens": cached},
@@ -244,7 +250,8 @@ def build_response(model: str, response_id: str, created_at: int,
 
 
 def chat_to_response(data: bytes, model: str, response_id: str | None = None,
-                     created_at: int | None = None) -> bytes:
+                     created_at: int | None = None,
+                     reasoning_effort: str | None = None) -> bytes:
     """Convert a non-streaming chat response into a Responses API object."""
     try:
         obj = json.loads(data)
@@ -257,6 +264,7 @@ def chat_to_response(data: bytes, model: str, response_id: str | None = None,
     response = build_response(
         model, response_id or _new_id("resp_"), int(created_at or time.time()),
         _output_from_chat_message(message), obj.get("usage") or {},
+        reasoning_effort=reasoning_effort,
     )
     return json.dumps(response, ensure_ascii=False).encode("utf-8")
 
@@ -265,11 +273,13 @@ class ResponsesAdapter:
     """Turn chat SSE chunks into Responses SSE events; also handles non-stream."""
 
     def __init__(self, model: str, stream: bool, response_id: str | None = None,
-                 created_at: int | None = None):
+                 created_at: int | None = None, effort: str | None = None):
         self.model = model
         self.stream = bool(stream)
         self.response_id = response_id or _new_id("resp_")
         self.created_at = int(created_at or time.time())
+        # 请求的 reasoning.effort 回显到每个 response.* 事件里。
+        self.effort = effort
         self.item_id = _new_id("msg_")
         self.buffer = b""
         self.text_parts: list[str] = []
@@ -290,7 +300,7 @@ class ResponsesAdapter:
             return b""
         self._response_started = True
         base = build_response(self.model, self.response_id, self.created_at,
-                              [], status="in_progress")
+                              [], status="in_progress", reasoning_effort=self.effort)
         return (self._event("response.created", {"response": base})
                 + self._event("response.in_progress", {"response": base}))
 
@@ -365,7 +375,8 @@ class ResponsesAdapter:
             return b""
         self._finished = True
         if not self.stream:
-            return chat_to_response(data, self.model, self.response_id, self.created_at)
+            return chat_to_response(data, self.model, self.response_id,
+                                    self.created_at, reasoning_effort=self.effort)
 
         out: list[bytes] = [self._ensure_response()]
         if self.buffer.strip():
@@ -406,6 +417,6 @@ class ResponsesAdapter:
             output.append(item)
 
         response = build_response(self.model, self.response_id, self.created_at,
-                                  output, self.usage)
+                                  output, self.usage, reasoning_effort=self.effort)
         out.append(self._event("response.completed", {"response": response}))
         return b"".join(out)

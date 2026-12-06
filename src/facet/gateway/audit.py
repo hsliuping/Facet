@@ -23,6 +23,9 @@ ALLOWED_FIELDS = (
     # 跨协议回退命中时记录实际服务的协议（openai/anthropic）：排查
     # Claude Code 等入口的调度路径时，一眼看出这条请求经过了协议转换。
     "cross_protocol",
+    # 客户端的 effort 档位意图（low/medium/high/xhigh/max，仅原始档位，
+    # 不含 prompt）：排查「开了 effort 但上游没生效」时先看这列有没有值。
+    "effort",
 )
 
 

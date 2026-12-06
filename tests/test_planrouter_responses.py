@@ -317,7 +317,9 @@ class ConversionTests(unittest.TestCase):
                          "/chat/completions")
 
 
-class ResponsesGatewayTests(unittest.TestCase):
+class GatewayHarness(unittest.TestCase):
+    """网关 + 假上游的最小夹具；测试类共用，避免复制 setUp。"""
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
@@ -363,6 +365,28 @@ class ResponsesGatewayTests(unittest.TestCase):
                 return entries
             time.sleep(0.02)
 
+    def _last_event(self, raw: bytes) -> dict:
+        return json.loads(raw.decode().rstrip().rsplit("\n\n", 1)[-1]
+                          .split("data: ", 1)[1])
+
+    def _raw_post(self, headers_blob: bytes) -> bytes:
+        with socket.create_connection(("127.0.0.1",
+                                       self.httpd.server_address[1]),
+                                      timeout=5) as sock:
+            sock.sendall(headers_blob)
+            chunks = []
+            while True:
+                try:
+                    piece = sock.recv(4096)
+                except socket.timeout:
+                    break
+                if not piece:
+                    break
+                chunks.append(piece)
+            return b"".join(chunks)
+
+
+class ResponsesGatewayTests(GatewayHarness):
     def test_response_headers_expose_prompt_cache(self):
         req = Request(self.base + "/v1/responses",
                       data=json.dumps(codex_request()).encode(),
@@ -553,10 +577,6 @@ class ResponsesGatewayTests(unittest.TestCase):
         self.assertEqual(entries[0]["status"], "relay_error")
         self.assertEqual(entries[0]["http_status"], 200)
 
-    def _last_event(self, raw: bytes) -> dict:
-        return json.loads(raw.decode().rstrip().rsplit("\n\n", 1)[-1]
-                          .split("data: ", 1)[1])
-
     def test_truncated_stream_fails_over_before_the_first_byte(self):
         # 200 whose body never starts is not a commitment: nothing has reached
         # the client, so the gateway moves on and the client never notices.
@@ -668,22 +688,6 @@ class ResponsesGatewayTests(unittest.TestCase):
         plan_a = next(c for c in raw_cfg["channels"] if c["name"] == "plan-a")
         self.assertIs(plan_a.get("enabled", True), True)
 
-    def _raw_post(self, headers_blob: bytes) -> bytes:
-        with socket.create_connection(("127.0.0.1",
-                                       self.httpd.server_address[1]),
-                                      timeout=5) as sock:
-            sock.sendall(headers_blob)
-            chunks = []
-            while True:
-                try:
-                    piece = sock.recv(4096)
-                except socket.timeout:
-                    break
-                if not piece:
-                    break
-                chunks.append(piece)
-            return b"".join(chunks)
-
     def test_oversized_body_gets_413_and_connection_close(self):
         # Under keep-alive the unread body would otherwise be parsed as the
         # next request; the gateway must reject and close in one move.
@@ -734,6 +738,52 @@ class ResponsesGatewayTests(unittest.TestCase):
         status, _ = self.request("POST", "/v1/responses", codex_request())
         self.assertEqual(status, 200)
         self.assertEqual(self.upstream.paths[-1], "/custom/chat")
+
+
+class CodexEffortTests(GatewayHarness):
+    """Codex 的 reasoning.effort：门禁注入上游 + 响应回显 + 审计留档。"""
+
+    def enable_effort(self):
+        # wire-a 是测试造的模型名，registry 不认识；用渠道级开关绕过
+        # registry 门禁，直接验证注入链路本身。
+        raw = json.loads(self.config_path.read_text(encoding="utf-8"))
+        raw["channels"][0]["reasoning_effort"] = True
+        self.httpd.app.apply_config(raw, persist=False)  # type: ignore[attr-defined]
+
+    def test_effort_reaches_upstream_and_echoes_back(self):
+        self.enable_effort()
+        status, raw = self.request(
+            "POST", "/v1/responses",
+            codex_request(reasoning={"effort": "high", "summary": "auto"}))
+        self.assertEqual(status, 200)
+        upstream = self.upstream.seen[-1]
+        self.assertEqual(upstream["reasoning_effort"], "high")
+        self.assertNotIn("reasoning", upstream)  # 整对象不透传
+        self.assertEqual(json.loads(raw)["reasoning"]["effort"], "high")
+        entry = self.audit()[0]
+        self.assertEqual(entry["effort"], "high")
+
+    def test_stream_completed_event_echoes_effort(self):
+        self.enable_effort()
+        self.upstream.mode = "stream"
+        status, raw = self.request(
+            "POST", "/v1/responses",
+            codex_request(stream=True, reasoning={"effort": "low"}))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.upstream.seen[-1]["reasoning_effort"], "low")
+        completed = [json.loads(line[6:]) for line in raw.decode().splitlines()
+                     if line.startswith("data: ")
+                     and '"response.completed"' in line]
+        self.assertEqual(completed[0]["response"]["reasoning"]["effort"], "low")
+
+    def test_default_gateway_does_not_inject(self):
+        # 向后兼容锚点：未开渠道/defaults 开关时，reasoning 整对象依旧
+        # 不出现上游 body，响应回显仍带请求档位（Clients 需要它）。
+        status, raw = self.request(
+            "POST", "/v1/responses", codex_request(reasoning={"effort": "high"}))
+        self.assertEqual(status, 200)
+        self.assertNotIn("reasoning_effort", self.upstream.seen[-1])
+        self.assertEqual(json.loads(raw)["reasoning"]["effort"], "high")
 
 
 if __name__ == "__main__":
