@@ -4145,7 +4145,8 @@ class App:
         if plan:
             endpoint, models = plan
             result = {"ok": True, "name": name, "source": "registry",
-                      "endpoint": endpoint, "models": models, "count": len(models)}
+                      "endpoint": endpoint, "models": list(models),
+                      "count": len(models)}
         elif allow_ark_quota and str(merged.get("provider") or "") == "volcengine" \
                 and str(merged.get("mode") or "") == "payg":
             result = self._probe_ark_quota(merged)
@@ -4213,6 +4214,20 @@ class App:
         if payloads:
             with ThreadPoolExecutor(max_workers=min(maint.PROBE_WORKERS,
                                                     len(payloads))) as executor:
+        if result.get("ok") and str(merged.get("mode") or "") != "payg":
+            # Plan endpoints often expose just one alias even though the
+            # subscription admits many documented model ids. Whatever the
+            # source, retain existing channel mappings in the picker so a
+            # thin upstream response cannot hide or replace working routes.
+            fetched = [str(m).strip() for m in result.get("models") or []
+                       if str(m).strip()]
+            configured = [str(m).strip() for m in (merged.get("models") or {})
+                          if str(m).strip() and m not in ("auto", "*")]
+            if configured:
+                combined = list(dict.fromkeys(fetched + configured))
+                result["models"] = combined
+                result["count"] = len(combined)
+                result["merged_configured"] = len(configured)
                 fetched = list(executor.map(fetch, payloads))
             results = [self._record_catalog_result(result) for result in fetched]
         return results

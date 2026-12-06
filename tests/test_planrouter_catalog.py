@@ -309,6 +309,23 @@ class CatalogAppTests(unittest.TestCase):
         self.assertEqual(view["endpoint"], "registry:volcengine/coding")
         self.assertEqual(self.upstream.seen, [])
 
+    def test_plan_pull_keeps_existing_channel_mappings(self):
+        self.app.providers = [{
+            "id": "volcengine", "name": "火山引擎方舟",
+            "modes": {"coding": {"label": "Coding 套餐",
+                                 "models": ["ark-code-latest"]}},
+        }]
+        channel = {
+            "name": "plan-a", "provider": "volcengine", "mode": "coding",
+            "models": {"auto": "glm-5.3-flash", "glm-5.3": "glm-5.3",
+                       "kimi-k3": "kimi-k3"},
+        }
+        result = self.app.probe_channel_models(channel)
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["models"], [
+            "ark-code-latest", "glm-5.3", "kimi-k3"])
+        self.assertEqual(result["merged_configured"], 2)
+
     def test_probe_channel_models_filters_registry_free_models(self):
         self.app.providers = [{
             "id": "hunyuan", "name": "腾讯混元",
