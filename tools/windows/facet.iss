@@ -58,7 +58,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 Name: "autostart"; Description: "开机自动启动（托盘常驻）"; GroupDescription: "附加选项:"; Flags: unchecked
 
 [Files]
-Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; .dsh-* 是 npm 安装 @deepseek-ai/dsh 时留下的临时工作副本（746MB 级重复），
+; 双保险：build_windows.py 的 prepare_dsh 会清，这里再排除一次（--reuse-runtime
+; 跳过 prepare_dsh 的重跑场景）。排除的是目录名模式，正常 node_modules 不受影响。
+Source: "{#SourceDir}\*"; DestDir: "{app}"; Excludes: "node_modules\@deepseek-ai\.dsh-*"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [INI]
 ; Placeholder so the shortcut file exists for [Icons] below; the port chosen

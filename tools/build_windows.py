@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import io
 import re
 import shutil
 import subprocess
@@ -59,14 +60,12 @@ INNO_SEARCH = [
     Path(r"C:\Program Files (x86)\Inno Setup 7\ISCC.exe"),
     Path(r"C:\Program Files\Inno Setup 7\ISCC.exe"),
 ]
-# DSH CLI bundled into the installer so 启动 DSH works on machines that never
-# installed node (the Docker counterpart ships the same two in the image).
-# dsh's engines field wants >=24.9.0, and its lib/bin.js entry relies on
-# `import.meta.main` (added in node 24.2.0 / 22.18.0) — older node exits
-# silently, which used to make the bundled CLI a no-op. Pin a current 24.x.
+# 1.2.0 起安装包不再捆绑 node + DSH CLI（98% 体积都是它们）；改为网关
+# 按需下载安装（dsh.py 的 install_client，版本常量同步在那里）。Docker
+# 镜像仍预装两样（Dockerfile 的 dsh 阶段）。以下常量仅保留给 _node_version_ok
+# 兼容旧构建目录检查，新构建不再使用。
 DSH_VERSION = "0.2.2-rc.1"
-NODE_VERSION = "24.22.3"
-NODE_URL = f"https://nodejs.org/dist/v{NODE_VERSION}/node-v{NODE_VERSION}-win-x64.zip"
+NODE_VERSION = "22.23.5"
 
 
 def log(step: str, detail: str = "") -> None:
@@ -142,6 +141,7 @@ def copy_guide_docs() -> None:
     for name in bundled:
         images.update(pattern.findall((dest_root / name).read_text(encoding="utf-8")))
     missing = []
+    squeezed = 0
     for rel in sorted(images):
         src = docs / rel
         if not src.is_file():
@@ -149,8 +149,22 @@ def copy_guide_docs() -> None:
             continue
         dest = dest_root / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
+        # PNG 无损重存（PIL optimize）：截图普遍带调色板/元数据冗余，实测
+        # 96 张 66MB → 44MB，控制台浏览体验不变。失败回退普通拷贝。
+        if src.suffix.lower() == ".png":
+            try:
+                from PIL import Image
+                buf = io.BytesIO()
+                Image.open(src).save(buf, "PNG", optimize=True)
+                if buf.tell() < src.stat().st_size:
+                    squeezed += src.stat().st_size - buf.tell()
+                    dest.write_bytes(buf.getvalue())
+                    continue
+            except Exception:
+                pass  # PIL 缺失或坏图：回退原样拷贝，不阻塞构建
         shutil.copy2(src, dest)
     log("guide docs", f"{len(bundled)} manuals, {len(images)} images"
+        + (f", PNG squeezed {squeezed / 1024 ** 2:.0f} MB" if squeezed else "")
         + (f" ({len(missing)} missing: {', '.join(missing[:3])}...)" if missing else ""))
 
 
@@ -220,37 +234,13 @@ def _node_version_ok(node: Path) -> bool:
 
 
 def prepare_dsh() -> None:
-    """Bundle a portable Node plus the @deepseek-ai/dsh CLI.
+    """Deprecated: 1.2.0 起安装包不再捆绑 node + @deepseek-ai/dsh。
 
-    The Dockerfile installs both into the image; without this the installer
-    would leave 启动 DSH dead on every machine without a system node. npm with
-    -g --prefix writes dsh.cmd at the bundle root and the package under
-    node_modules/, exactly the layout dsh.py's _bundle_root looks for.
+    按需安装改由网关自己完成（dsh.py install_client，控制台「安装 DSH」
+    按钮）。保留此函数说明与 iss 的 Excludes 规则的历史缘由；npm 残留的
+    ``.dsh-*`` 副本若存在于旧构建目录，仍会被 iss 排除，不会进安装包。
     """
-    node = APP / "node"
-    package = APP / "node_modules" / "@deepseek-ai" / "dsh" / "package.json"
-    archive = download(NODE_URL, CACHE / f"node-v{NODE_VERSION}-win-x64.zip")
-    if not _node_version_ok(node):
-        if node.is_dir():
-            shutil.rmtree(node)
-        node.mkdir(parents=True)
-        prefix = f"node-v{NODE_VERSION}-win-x64/"
-        with zipfile.ZipFile(archive) as zf:
-            for info in zf.infolist():
-                if not info.filename.startswith(prefix) or info.is_dir():
-                    continue
-                target = node / info.filename[len(prefix):]
-                target.parent.mkdir(parents=True, exist_ok=True)
-                with open(target, "wb") as out:
-                    shutil.copyfileobj(zf.open(info), out)
-        log("dsh node", f"portable CPython-free node {NODE_VERSION} at {node.relative_to(ROOT)}")
-    run([str(node / "node.exe"),
-         str(node / "node_modules" / "npm" / "bin" / "npm-cli.js"),
-         "install", "-g", "--prefix", str(APP),
-         f"@deepseek-ai/dsh@{DSH_VERSION}"])
-    if not package.is_file():
-        raise SystemExit(f"dsh bundle incomplete: {package} missing")
-    log("dsh", f"@deepseek-ai/dsh {DSH_VERSION} bundled at {APP.relative_to(ROOT)}")
+    log("dsh", "installer no longer bundles node + dsh (on-demand install in gateway)")
 
 
 def iscc() -> Path | None:
@@ -324,7 +314,6 @@ def main() -> int:
         install_project()
     icon = make_icon()
     copy_app_files(icon)
-    prepare_dsh()
     size = sum(p.stat().st_size for p in APP.rglob("*") if p.is_file())
     log("bundle", f"{size / 1024 ** 2:.0f} MB at {APP}")
 
