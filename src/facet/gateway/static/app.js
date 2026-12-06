@@ -1046,6 +1046,11 @@ function renderRouteGlobal() {
   if (lb && document.activeElement !== lb) {
     lb.value = effectiveLb({ lb: '' });
   }
+  // effort 档位转发总开关（defaults.forward_reasoning_effort，默认关）。
+  const fre = $('forward-re');
+  if (fre && document.activeElement !== fre) {
+    fre.value = (state.config.defaults && state.config.defaults.forward_reasoning_effort) ? 'on' : 'off';
+  }
 }
 
 // 可用渠道 = 启用且配了真实 Key、不在冷却/停用——只有这样的渠道现在就
@@ -6902,6 +6907,13 @@ function openChannelEditor(index, prefill) {
         <div id="catalog-list" class="channel-picker" hidden></div>
         <div class="field wide"><label class="check"><input type="checkbox" name="enabled" ${c.enabled === false ? '' : 'checked'}> 启用该渠道</label></div>
         <div class="field wide"><label class="check"><input type="checkbox" name="per_model_quota" ${c.per_model_quota ? 'checked' : ''}> 额度按模型计量（某个模型额度用完只冻结该模型，不冻结整个渠道；余额/欠费错误仍冻结渠道）</label></div>
+        <div class="field wide"><label>effort 档位转发（reasoning_effort）
+          <select name="reasoning_effort">
+            <option value="">自动（跟随 defaults.forward_reasoning_effort 开关 + 模型 registry 判定）</option>
+            <option value="true" ${c.reasoning_effort === true ? 'selected' : ''}>强制注入（上游确定接受该参数）</option>
+            <option value="false" ${c.reasoning_effort === false ? 'selected' : ''}>关闭（上游拒收未知参数时用）</option>
+          </select></label>
+          <small class="hint">把 Claude Code 的 effort / Codex 的 reasoning.effort 档位映射为上游 reasoning_effort 参数（xhigh/max 降档为 high）。仅在跨协议转发到 openai 渠道时注入；默认自动，由 defaults 开关与模型是否支持思考共同决定。</small></div>
       </div>
       <div class="test-row">
         <div class="tm-wrap">
@@ -7304,6 +7316,10 @@ function saveChannelEditor() {
       account: val('account'),
       business_line: val('business_line'),
       ...(f.elements.namedItem('per_model_quota').checked ? { per_model_quota: true } : {}),
+      // 三态 select：空串=自动（不写字段，交给 defaults+registry 判定），
+      // true/false 显式写入；服务端 merge_secrets 会继承旧值防白名单洗掉。
+      ...(val('reasoning_effort') !== ''
+        ? { reasoning_effort: val('reasoning_effort') === 'true' } : {}),
       ...(Object.keys(ownCreds).length ? { creds: ownCreds } : {}),
       ...(val('editor-test-model') ? { test_model: val('editor-test-model') } : {}),
       ...(val('upstream_path') ? { upstream_path: val('upstream_path') } : {}),
@@ -7487,6 +7503,16 @@ function bindEvents() {
     state.config.defaults.lb_strategy = v;
     markDirty();
     renderRoutes(); // 继承全局的链卡片要刷新「实际：」标注
+  });
+  $('forward-re').addEventListener('change', (e) => {
+    state.config.defaults = state.config.defaults || {};
+    // 关闭时删掉字段本身，配置文件保持干净（与默认值等价）。
+    if (e.target.value === 'on') {
+      state.config.defaults.forward_reasoning_effort = true;
+    } else {
+      delete state.config.defaults.forward_reasoning_effort;
+    }
+    markDirty();
   });
   $('btn-refresh').onclick = () => loadState().catch((e) => toast(e.message, 'bad'));
   $('btn-reload').onclick = async () => {

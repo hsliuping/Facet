@@ -269,6 +269,14 @@
               <input id="paid-budget" type="number" min="0" step="100000" placeholder="0">
               <p class="hint">达到上限后网关自动跳过付费渠道（套餐与按量都算），只走免费渠道，并通知提醒。此设置对所有链生效。</p>
             </div>
+            <div class="field">
+              <label for="forward-re">effort 档位转发（跨协议 → reasoning_effort）</label>
+              <select id="forward-re">
+                <option value="off">关闭（默认）</option>
+                <option value="on">开启</option>
+              </select>
+              <p class="hint">开启后，Claude Code 的 effort / Codex 的 reasoning.effort 档位在跨协议转发到 openai 渠道时映射为上游 reasoning_effort 参数（DeepSeek / GLM 等的思考档位由此生效；xhigh/max 降档为 high）。仍要求模型 registry 判定该模型支持思考才注入，渠道可用「强制注入 / 关闭」单独覆盖。</p>
+            </div>
           </div>
           <div class="grid" id="route-list"></div>
         </section>
