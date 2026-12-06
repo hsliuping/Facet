@@ -767,38 +767,15 @@ function channelHaystack(c) {
     ...Object.entries(c.models || {}).flat()].join(' ').toLowerCase();
 }
 
-// 配置体检：渠道页顶部横幅，集中点破三类静默配置问题——
-// ① 同一条链内多个启用渠道声明同一个显式模型名（链序靠前者优先生效，
-//    其余只在其失败后接手，不知道这条规则就会以为两个都在“生效”）；
-// ② api_key 是 env:VAR 引用但网关进程没有读到该变量（渠道徽标只说
-//    「未配置」，不说为什么）；
-// ③ api_key 是字面 ***（常见于把导出的脱敏配置直接当 router.json 用，
-//    请求会带着 Bearer *** 反复 401）。①由本页 config 推导，②③来自
-//    /api/state 快照；快照未就绪时先只跑①。
+// 配置体检只报告真正需要处理的密钥问题。同一模型由多个渠道声明是
+// 多供应商冗余：按链序首选、失败自动切换，属于可用性优势，不应逐模型
+// 当成配置错误刷屏。热备摘要单独渲染为中性提示。
 function renderConfigHealth() {
   const el = $('config-health');
   if (!el || !state.config) return;
   const issues = [];
-  const byName = {};
-  for (const c of state.config.channels || []) byName[c.name] = c;
   const snap = {};
   for (const c of (state.snapshot && state.snapshot.channels) || []) snap[c.name] = c;
-  for (const r of state.config.routes || []) {
-    const owners = {};
-    for (const n of r.channels || []) {
-      const c = byName[n];
-      if (!c || c.enabled === false) continue;
-      for (const m of Object.keys(c.models || {})) {
-        if (m === 'auto' || m === '*') continue;
-        (owners[m] = owners[m] || []).push(n);
-      }
-    }
-    for (const [m, names] of Object.entries(owners)) {
-      if (names.length < 2) continue;
-      issues.push(`链 ${r.name}（${r.protocol}）：模型 ${m} 被渠道 ${names.join('、')} 重复声明，`
-        + `${names[0]} 优先生效，其余只在其失败后接手`);
-    }
-  }
   for (const c of state.config.channels || []) {
     const s = snap[c.name];
     if (String(c.api_key || '').startsWith('env:') && s && s.configured === false) {
@@ -821,8 +798,44 @@ function renderConfigHealth() {
     + `<button type="button" class="btn small ghost banner-close" data-dismiss-health title="本次会话不再显示；出现新问题时会再次提醒">知道了</button>`;
 }
 
+function renderRedundancyHealth() {
+  const el = $('redundancy-health');
+  if (!el || !state.config) return;
+  const byName = {};
+  for (const c of state.config.channels || []) byName[c.name] = c;
+  let models = 0;
+  let entries = 0;
+  for (const r of state.config.routes || []) {
+    const owners = {};
+    for (const n of r.channels || []) {
+      const c = byName[n];
+      if (!c || c.enabled === false) continue;
+      for (const m of Object.keys(c.models || {})) {
+        if (m === 'auto' || m === '*') continue;
+        (owners[m] = owners[m] || []).push(n);
+      }
+    }
+    for (const names of Object.values(owners)) {
+      if (names.length >= 2) {
+        models += 1;
+        entries += names.length;
+      }
+    }
+  }
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem('redundancy_dismissed') === '1'; } catch (_) { /* private mode */ }
+  el.hidden = !models || dismissed;
+  if (el.hidden) return;
+  el.innerHTML = `<span class="banner-title">多渠道热备已启用</span>`
+    + `<span class="banner-items">有 ${models} 个「链 × 模型」组合具备多渠道热备（共 ${entries} 个渠道声明）。`
+    + `网关按链顺序选择首选渠道，失败或冷却时自动由后续渠道接管；同优先级渠道还会轮转。`
+    + `这是冗余优势，不是配置冲突。</span>`
+    + `<button type="button" class="btn small ghost banner-close" data-dismiss-redundancy title="本次会话不再显示">知道了</button>`;
+}
+
 function renderChannels() {
   renderConfigHealth();
+  renderRedundancyHealth();
   const list = $('channel-list');
   const kw = (state.channelFilter || '').trim().toLowerCase();
   const status = state.channelStatusFilter || '';
@@ -7497,6 +7510,12 @@ function bindEvents() {
       sessionStorage.setItem('health_dismissed', String(count));
     } catch (_) { /* private mode：关掉本次渲染即可 */ }
     healthBanner.hidden = true;
+  });
+  const redundancyBanner = $('redundancy-health');
+  redundancyBanner.addEventListener('click', (e) => {
+    if (!e.target.closest('[data-dismiss-redundancy]')) return;
+    try { sessionStorage.setItem('redundancy_dismissed', '1'); } catch (_) { /* private mode */ }
+    redundancyBanner.hidden = true;
   });
   const applyKeysFilter = debounce((value) => {
     state.keysFilter = value;
