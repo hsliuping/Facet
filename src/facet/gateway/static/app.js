@@ -1632,6 +1632,10 @@ function dshStatusRows(dsh) {
       `<a href="${esc(dshUrl(dsh.url))}" target="_blank" rel="noopener">打开</a>`));
   }
   // 未安装的「提示」很长且与按钮重复，只在已安装时才展示 note。
+  if (dsh.legacy_home) {
+    rows.push(dashRow('旧数据',
+      `${esc(dsh.legacy_home)} 有历史会话；当前数据目录为 ${esc(dsh.home)}`));
+  }
   if (dsh.note && dsh.installed) rows.push(dashRow('提示', esc(dsh.note)));
   return rows.join('');
 }

@@ -409,6 +409,50 @@ class DshCommandTest(unittest.TestCase):
         self.assertNotIn("--public-url", command)
         self.assertNotIn("--trusted-host", command)
 
+    def test_launch_hands_dsh_home_to_the_child(self):
+        """回归：子进程必须收到 DSH_HOME，否则会回退 ~/.dsh 读到旧会话。
+
+        Facet 自己按 home() 把 profile 写进 <数据目录>/dsh，若启动 dsh 时不
+        传 DSH_HOME，dsh 会用用户 home 下的旧数据——装到新安装目录照样能
+        看到上次的聊天记录。
+        """
+        data = Path(self._tmp()) / "data"
+        data.mkdir(parents=True)
+        captured = {}
+
+        class FakeProc:
+            pid = 1234
+            _handle = None
+            returncode = None
+
+            def poll(self):
+                return None
+
+        def fake_popen(cmd, **kwargs):
+            captured.update(kwargs)
+            return FakeProc()
+
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data)}), \
+                mock.patch.object(dsh, "_node", return_value=""), \
+                mock.patch.object(dsh, "_command", return_value=["dsh"]), \
+                mock.patch.object(dsh, "_kill_with_parent", return_value=None), \
+                mock.patch.object(dsh.subprocess, "Popen", side_effect=fake_popen), \
+                mock.patch.object(dsh, "_runs", {}), \
+                mock.patch.object(dsh, "_pump", return_value=None), \
+                mock.patch.object(dsh, "START_TIMEOUT", 0):
+            try:
+                dsh._launch(self.CLI, "facet-web", None, None)
+            except Exception:
+                pass
+        self.assertEqual(captured.get("env", {}).get("DSH_HOME"),
+                         str(data / "dsh"))
+
+    def _tmp(self):
+        self._tmpdir = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(self._tmpdir, True))
+        return self._tmpdir
+
+
 class DshUrlTest(unittest.TestCase):
     def test_startup_line_yields_the_tokenised_url(self):
         line = "dsh web: http://127.0.0.1:3080/?token=abc123"
@@ -805,6 +849,69 @@ class DshOnDemandInstallTest(unittest.TestCase):
         self.assertEqual(state["stage"], "done")
         self.assertTrue((self.target / "node" / "node_modules" / "npm" / "bin"
                          / "npm-cli.js").is_file())
+
+
+class DshHomeTest(unittest.TestCase):
+    """DSH 数据目录：跟着 Facet 数据目录走（1.1.5），不再固定 ~/.dsh。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        env = {k: v for k, v in os.environ.items()
+               if k not in ("DSH_HOME", "FACET_DATA_DIR")}
+        patched = mock.patch.dict(os.environ, env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        runs = mock.patch.object(dsh, "_runs", {})
+        runs.start()
+        self.addCleanup(runs.stop)
+
+    def test_home_follows_facet_data_dir(self):
+        data = self.root / "data"
+        data.mkdir()
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data)}):
+            self.assertEqual(dsh.home(), data / "dsh")
+
+    def test_explicit_dsh_home_wins(self):
+        data = self.root / "data"
+        data.mkdir()
+        custom = self.root / "custom-dsh"
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data),
+                                          "DSH_HOME": str(custom)}):
+            self.assertEqual(dsh.home(), custom)
+
+    def test_container_keeps_user_home(self):
+        data = self.root / "data"
+        data.mkdir()
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data)}), \
+                mock.patch.object(dsh, "_container_mode", return_value=True):
+            self.assertEqual(dsh.home(), Path.home() / ".dsh")
+
+    def test_status_reports_a_legacy_home_with_sessions(self):
+        data = self.root / "data"
+        data.mkdir()
+        legacy = self.root / ".dsh"
+        (legacy / "sessions").mkdir(parents=True)
+        (legacy / "sessions" / "s1.jsonl").write_text("{}", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data)}), \
+                mock.patch.object(dsh.Path, "home", return_value=self.root), \
+                mock.patch.object(dsh, "find_cli", return_value={
+                    "path": "", "bin": "", "version": ""}):
+            state = dsh.status()
+        self.assertEqual(state["legacy_home"], str(legacy))
+
+    def test_status_omits_legacy_home_when_absent(self):
+        data = self.root / "data"
+        data.mkdir()
+        with mock.patch.dict(os.environ, {"FACET_DATA_DIR": str(data)}), \
+                mock.patch.object(dsh.Path, "home", return_value=self.root), \
+                mock.patch.object(dsh, "find_cli", return_value={
+                    "path": "", "bin": "", "version": ""}):
+            state = dsh.status()
+        self.assertNotIn("legacy_home", state)
+
+
 
 
 if __name__ == "__main__":

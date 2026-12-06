@@ -1494,6 +1494,12 @@ class App:
         keys_file: str | Path | None = None,
     ):
         self.config_path = Path(config_path) if config_path else None
+        # 1.1.5 起 DSH 的用户数据（会话、配置档案）跟着本实例的数据目录走：
+        # 装到新目录即全新环境，不会带出旧安装的聊天记录。数据目录取配置文件
+        # 的 parent，与 keys/usage 等状态文件同源；托盘已按同一约定设置该变量，
+        # setdefault 不覆盖显式配置。
+        if self.config_path is not None:
+            os.environ.setdefault("FACET_DATA_DIR", str(self.config_path.parent))
         # Point the benchmark loader at a user-dir override file (next to
         # config.json) where the refresh sweep writes freshly fetched public
         # scores; layered on top of the bundled snapshot by benchmarks.py.

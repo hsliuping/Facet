@@ -320,8 +320,20 @@ class DshError(RuntimeError):
 
 
 def home() -> Path:
-    override = os.environ.get("DSH_HOME")
-    return Path(override) if override else Path.home() / ".dsh"
+    r"""DSH 的用户数据根（会话、配置档案、存储）。
+
+    优先级：DSH_HOME 环境变量 → Facet 数据目录下的 dsh/ → ~/.dsh。
+    「跟着 Facet 安装目录走」是 1.1.5 的产品决定：装到 D:\Facet115 就是
+    全新环境，不会带出旧安装的聊天记录；卸载/清理 Facet 数据目录时一并对
+    象。容器部署没有桌面数据目录概念，仍落 ~/.dsh（=/data/.dsh，随卷持久化）。
+    """
+    override = os.environ.get("DSH_HOME", "").strip()
+    if override:
+        return Path(override)
+    data_root = os.environ.get("FACET_DATA_DIR", "").strip()
+    if data_root and not _container_mode():
+        return Path(data_root) / "dsh"
+    return Path.home() / ".dsh"
 
 
 def profile_dir(profile: str = WEB_PROFILE) -> Path:
@@ -636,6 +648,11 @@ def _launch(cli: dict, profile: str, port: int | None,
         # 让 dsh 及其子进程都使用 Facet 自带的便携 node，而不是系统 PATH
         # 里可能存在的旧版本。
         env["PATH"] = str(Path(node).parent) + os.pathsep + env.get("PATH", "")
+    # 关键：把本实例的 DSH 数据根显式交给子进程。Facet 自己用 home() 算出
+    # <数据目录>/dsh 并往那里写 profile，但 dsh 子进程没有这个环境变量时
+    # 会回退到 ~/.dsh —— 结果是档案写在新目录、会话却读旧目录，装到新安装
+    # 目录仍能看到上次安装的聊天记录。
+    env["DSH_HOME"] = str(home())
     env["NO_COLOR"] = "1"
     kwargs = {}
     if sys.platform == "win32":
@@ -847,6 +864,25 @@ def _sync_base_url(base_url: str, profile: str = WEB_PROFILE) -> bool:
     return True
 
 
+def _legacy_home_with_data() -> Path | None:
+    """旧版 DSH 数据目录（~/.dsh）仍存在会话数据时返回它。
+
+    1.1.5 起 DSH_HOME 跟着 Facet 数据目录走，旧安装的会话留在 ~/.dsh 不会
+    自动搬过来。这里只做提示（返回路径让 UI 显示），不替用户自动复制——
+    迁移是有损决策（旧新共存会产生两套会话列表），交给用户确认。
+    """
+    legacy = Path.home() / ".dsh"
+    current = home()
+    try:
+        if legacy.resolve() == current.resolve():
+            return None
+    except OSError:
+        return None
+    if (legacy / "sessions").is_dir() and any((legacy / "sessions").iterdir()):
+        return legacy
+    return None
+
+
 def status(profile: str = WEB_PROFILE) -> dict:
     """Describe the CLI, the profile wiring, and our own spawned process."""
     cli = find_cli()
@@ -865,6 +901,9 @@ def status(profile: str = WEB_PROFILE) -> dict:
         "log": [],
         "note": "",
     }
+    legacy = _legacy_home_with_data()
+    if legacy is not None:
+        state["legacy_home"] = str(legacy)
     entry = None
     with _lock:
         entry = _runs.get(profile)
