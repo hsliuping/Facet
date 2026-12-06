@@ -62,9 +62,12 @@ git add pyproject.toml src/facet/__init__.py src/facet/gateway/__init__.py \
         docs/release-<版本>.md docs/PROGRESS.md
 git commit   # 中文提交信息；PROGRESS.md「更新记录」表加一行
 git push origin main
+git push gitee main && git push gitee --tags   # Gitee 镜像（2026-12-05 起）
 ```
 
 等 validate CI 绿：`gh run watch $(gh run list --workflow=validate.yml --limit 1 --json databaseId --jq '.[0].databaseId') --exit-status`
+
+Gitee 镜像说明：remote `gitee` 指向 https://gitee.com/hsliuping/Facet.git （GitHub 的纯镜像，issue 收拢到 GitHub，README 已注明）。推送需要令牌——凭据存 Windows 凭据管理器（git credential），命令行不带 token；若提示 403 说明凭据过期，找用户要新令牌后 `git credential reject/approve` 更新，不要把 token 写进 remote URL。
 
 ## 第 5 步 · verify 上报 + 触发发布
 
@@ -120,6 +123,23 @@ python -c "import json,urllib.request;print(json.load(urllib.request.urlopen(
 curl -s -o /dev/null -w "%{http_code}\n" \
   https://hub.docker.com/v2/repositories/hsliup/facet/tags/<版本>
 ```
+
+## 第 7.5 步 · Gitee Release 同步
+
+GitHub Release 出来后，在 Gitee 补一个对应 Release：
+
+```bash
+# 用 GITEE_TOKEN（存凭据管理器或用户当场提供）
+# ① 创建 Release（tag 必须已在远端：git push gitee --tags 已推）
+#    POST https://gitee.com/api/v5/repos/hsliuping/Facet/releases
+#    必带 target_commitish: main（漏了报 400）
+#    body 用 docs/release-<版本>.md 正文，末尾加镜像声明与安装包跳转
+# ② 上传 whl 附件（~0.5MB，POST .../releases/<id>/attach_files，multipart）
+# ③ 安装包 190MB 超 Gitee 单文件 100MB 限制——不能传，Release 描述里
+#    写明「安装包请到官网 aifacet.cn 或 GitHub Releases 下载」
+```
+
+Gitee Release 的价值：国内用户直连可达；whl 走 Gitee 下，安装包引流官网。
 
 ## 第 8 步 · 生产容器切换（118.89.187.218）
 
