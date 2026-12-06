@@ -190,8 +190,8 @@ sudo mkdir -p /etc/docker
 sudo tee /etc/docker/daemon.json <<'EOF'
 {
   "registry-mirrors": [
-    "https://docker.1ms.run",
-    "https://docker.m.daocloud.io"
+    "https://docker.1panel.live",
+    "https://docker.1ms.run"
   ]
 }
 EOF
@@ -309,6 +309,18 @@ OpenAI 兼容端点族（`/v1/chat/completions`、`/v1/responses`、`/v1/embeddi
 请求带 `X-Session-Id` 头（或请求体 `user` / `metadata.user_id` 字段）即启用
 会话亲和：同一会话 30 分钟内粘在同一渠道，避免上下文在不同供应商之间漂移。
 
+### effort 档位转发
+
+Claude Code 的 effort 开关（请求体 `output_config.effort`）与 Codex 的
+`reasoning.effort` 在跨协议转发到 openai 协议渠道时，会被映射为上游的
+`reasoning_effort` 参数（DeepSeek / GLM 等国产上游的思考档位即由此生效）；
+`xhigh` / `max` 降档为 `high`，保证注入值在所有 OpenAI 兼容上游合法。
+默认关闭——`defaults.forward_reasoning_effort: true` 开启后仍要求模型
+registry 判定该模型支持思考才注入；渠道可用 `"reasoning_effort": true /
+false` 强制开或关。思考开/关（thinking）参数各上游形态差异大，不做映射：
+显式关思考的请求会抑制 effort 注入。审计日志 `requests.jsonl` 的 `effort`
+字段记录客户端原始档位，排查「开了 effort 但上游没生效」先看这列。
+
 ## 核心机制
 
 ### 路由与选型
@@ -330,6 +342,15 @@ OpenAI 兼容端点族（`/v1/chat/completions`、`/v1/responses`、`/v1/embeddi
 - 配额耗尽 / 上游报错触发冷却；后台 HealthProber 对冷却渠道按指数退避
   （30s → 300s）探活，额度恢复自动复活。
 - 有会话粘滞时优先粘住的渠道，粘滞过期或渠道冷却后才重新选型。
+
+### 套餐到期前自动烧量
+
+挂了订阅且绑定了厂家套餐窗口的渠道（火山 Agent/Coding Plan、OpenCode Go
+等），按「剩余量 ÷ 剩余天数」动态排序——最可能浪费的套餐优先承接流量，
+窗口烧尽或订阅到期自动退出，无需人工干预。显式模型名请求始终生效；
+auto/fallback 链在存在真实窗口数据时同样参与（`defaults.drain_auto_alias`
+可关）。调度路径只读缓存，`PlanDrainRunner` 每 `defaults.plan_drain_hours`
+（默认 1 小时，0 关闭）后台拉一次厂家余量。
 
 ### 自我维护
 
