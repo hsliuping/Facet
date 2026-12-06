@@ -4156,6 +4156,20 @@ class App:
             result = self._probe_registry_free_models(merged, free_ids)
         else:
             result = probe_models(merged)
+        if result.get("ok") and str(merged.get("mode") or "") != "payg":
+            # Plan endpoints often expose just one alias even though the
+            # subscription admits many documented model ids. Whatever the
+            # source, retain existing channel mappings in the picker so a
+            # thin upstream response cannot hide or replace working routes.
+            fetched = [str(m).strip() for m in result.get("models") or []
+                       if str(m).strip()]
+            configured = [str(m).strip() for m in (merged.get("models") or {})
+                          if str(m).strip() and m not in ("auto", "*")]
+            if configured:
+                combined = list(dict.fromkeys(fetched + configured))
+                result["models"] = combined
+                result["count"] = len(combined)
+                result["merged_configured"] = len(configured)
         if result.get("ok") and result.get("models"):
             # Catalogs are alphabetical: speech/embedding ids can lead, and a
             # chat-completion test against them is rejected upstream. Callers
@@ -4214,20 +4228,6 @@ class App:
         if payloads:
             with ThreadPoolExecutor(max_workers=min(maint.PROBE_WORKERS,
                                                     len(payloads))) as executor:
-        if result.get("ok") and str(merged.get("mode") or "") != "payg":
-            # Plan endpoints often expose just one alias even though the
-            # subscription admits many documented model ids. Whatever the
-            # source, retain existing channel mappings in the picker so a
-            # thin upstream response cannot hide or replace working routes.
-            fetched = [str(m).strip() for m in result.get("models") or []
-                       if str(m).strip()]
-            configured = [str(m).strip() for m in (merged.get("models") or {})
-                          if str(m).strip() and m not in ("auto", "*")]
-            if configured:
-                combined = list(dict.fromkeys(fetched + configured))
-                result["models"] = combined
-                result["count"] = len(combined)
-                result["merged_configured"] = len(configured)
                 fetched = list(executor.map(fetch, payloads))
             results = [self._record_catalog_result(result) for result in fetched]
         return results
