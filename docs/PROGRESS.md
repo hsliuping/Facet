@@ -4,7 +4,7 @@
 > 对应项或移入「已完成」，并在文末「更新记录」追加一行。本文件是唯一的进度
 > 基准，功能口径以 [README.md](../README.md) 为准。
 
-**最后更新**：2026-12-05
+**最后更新**：2026-12-07
 
 ---
 
@@ -36,6 +36,13 @@
 - [x] 修复 `/health`：available 列表此前只滤冷却与订阅过期、不滤 disabled，禁用渠道被误报为可用；现按 `channel.enabled` 过滤（per-channel 明细仍保留诊断状态），e2e 新增用例：禁用渠道不出现在 available、路由零跳直达健康渠道
 - [x] 免费额度硬限额：以注册表 `free_quota` 为每模型默认免费额度（火山 500,000 / 百炼 1,000,000 tokens，渠道可覆盖 tokens·requests 与 total·month·day 周期），本地按 (渠道, 模型) 累计用量，任一上限达到即停止路由、绝不静默转按量计费；免费池、维护巡检、直达测验同步跳过，用量 80% 预警，厂家额度命令未同步时向用户告警（`7a5881c`）
 - [x] 厂家额度真实数字接入：`facet-ark-quota` 的行补 `total`/`consumed` 且不再丢弃「剩余 0」的模型，对齐时按 (渠道, 模型) 落厂家快照 `vendorquota.json`（重启保留），面板额度列分「厂家侧 / 网关本地」两行并标注对齐时间；厂家 `remaining == 0` 直接纳入硬门禁（账号额度被网关外消耗时也停止路由）
+- [x] **套餐到期前自动烧量调度**（`70f2eef`）：挂订阅且绑定厂家套餐窗口的渠道按「剩余量 ÷ 剩余天数」动态排序，最可能浪费的套餐优先承接流量，烧尽或到期自动退出；厂家窗口真实余量取代手工记账（绝对窗口 `(quota-used)/quota`，percent 型窗口反向 `(100-percent)/100`，percent 是已用百分比），`PlanDrainRunner` 每 `plan_drain_hours`（默认 1 小时）后台预热 TTL 缓存、调度路径零网络；exact 请求始终排序，auto/fallback 链在 `drain_auto_alias`（默认开）且候选存在真实余量时借用同一排序；另修复启动期首次计费排序早于 `plan_entries`/`_plan_lock` 初始化、带套餐凭据配置启动即 AttributeError 的缺陷（`test_constructor_refreshes_billing_with_loaded_subscriptions` 锚定）
+- [x] **会话粘滞默认关闭**（sticky 默认 0）：每个请求独立参与轮换与烧量排序，负载均衡优先；此前续期式粘滞让活跃长会话永久钉死一个渠道，免费渠道轮换保护与烧量全部失效。实测无粘滞缓存命中率仍有 70%~80%，不值得为多出的十几个点锁死调度；显式配置 `sticky_minutes > 0` 才启用，且改为绝对过期不续期（窗口结束重新参与调度，换渠道重新起算窗口）
+- [x] **effort 档位跨协议转发**（`21643d4`、`803dd2f`）：Claude Code 的 `output_config.effort` 与 Codex 的 `reasoning.effort` 跨协议转发到 openai 渠道时映射为上游 `reasoning_effort`（xhigh/max 降档 high）；`defaults.forward_reasoning_effort` 控制（默认关），模型需经 registry 判定支持思考，渠道可强制开/关；Responses 非流式补漏传回显；审计记录 effort 字段，全局设置卡片与渠道编辑器提供开关
+- [x] **火山 Coding 套餐模型清单修复**（`ecfeb3e`、`bb9469b`、`b3c21d7`、`30d8795`）：coding 套餐上游 `/models` 只回别名导致精选清单长期残缺（一度只有 2 项），fallback 请求被目录软校验误挡——内置注册表 `volcengine/coding` 补齐到 16 个可用模型；新增识别并清除「套餐/地域实例标识」（`coding-plan_cn-beijing_personal` 这类从控制台 URL 抠出的 slug 不是模型）；拉取套餐模型时保留渠道已配置映射
+- [x] **维护新增模型改审核采纳**（`30d8795`）：自动维护刷新厂家/套餐模型清单时新增候选不再直接写入，生成待审核建议由运维采纳；理由——厂家文档和 `/models` 经常只暴露别名或部分表格，「不在响应里」不等于「退出了套餐」，自动删除会误伤；定时刷新不再对候选发 chat 探测（省 token），手动刷新才探测并作为审核证据；采纳接口按 kind 分流（厂家模式 / 订阅清单 / 渠道映射）
+- [x] **多渠道重复声明改为热备提示**（`7da76bb`）：渠道页配置体检此前把「同一模型被多个启用渠道声明」报成配置冲突，实际是多供应商热备（按链序首选、失败或冷却自动接管）；现改为独立中性横幅「多渠道热备已启用」，可关闭本次会话不再打扰，配置体检只留真正要处理的密钥问题
+- [x] **余量口径统一**（`d9c719e`）：渠道计费徽标与「套餐订阅」表统一显示「剩 N%」，取自同一余量窗口（优先 monthly），不再用「burn × 到期天数」反推；区分余量未知与真实 0%；Agent 套餐窗口补 `percent` 字段与 Coding 套餐口径一致；渠道卡片徽标不按到期日折算
 
 ### 网关层 · 自我维护
 
@@ -78,7 +85,7 @@
 |---|---|
 | free-tier 渠道 | 已恢复主力服务（46/55 成功、约 24 万 tokens）；免费额度耗尽时按上游重置头自动冷却 |
 | 桥接渠道恢复 | codex-plan / claude-plan / glm-plan 已临时禁用（本地桥未运行 / GLM key 未设）；跑起 8080/8081 桥或提供智谱 key（User 级 `GLM_PLAN_KEY`）后把渠道改回 enabled 即恢复；**glm-plan 需额外排查**：`/health` 显示 `channel header missing authorization` 连续失败，疑似渠道 Key 未配置或协议 Header 映射不对，非桥问题 |
-| 火山引擎 Agent 套餐渠道 | 注册表 agent 模式模型清单已恢复到 22 个；LLM 提取提示词已加「禁止改写分隔符」规则+示例，采纳前对已有清单做归一化（`.`/`-`/`_` 等价）比对，变体自动映射回原始拼写；「regex 兜底只增不删」护栏已上线，不会再被回砍到 5 个 |
+| 火山引擎 Agent 套餐渠道 | 注册表 agent 模式清单已恢复到 29 个；LLM 提取提示词已加「禁止改写分隔符」规则+示例，采纳前对已有清单做归一化（`.`/`-`/`_` 等价）比对，变体自动映射回原始拼写；Coding 套餐清单同步补齐到 16 个（`glm-5.3-flash` 已入目录，fallback 请求不再被目录校验误挡）；新增模型改为审核采纳，不再自动写入 |
 | 正式试用（容器栈） | 网关已容器化常驻（[planrouter-container-trial.md](planrouter-container-trial.md)）：router/mock 双容器 healthy、宿主 127.0.0.1:8787、状态挂载 ./data、每小时指标监控运行中；预发布 v1.0.0b1 已出（2026-11-23），正式版以 v1.0.1 发布（PyPI 1.0.0 已被旧版占用，见更新记录） |
 
 ## 接下来
@@ -87,6 +94,7 @@
 - [x] **密钥手册补图**（2026-11-27 完成）：20 家厂家全部配图共 96 张实拍图，引用与文件一一对应（0 缺失 0 孤儿）；本轮补齐 4.11 硅基流动（`siliconflow-01-signup / 02-ak / 03-key-created`）与 4.12 中国电信（`teleai-01-signup / 02-quota / 03-appkey`），并按截图校正图注、步骤与额度口径（teleAI 实领为 Xing4.0-29B 变体各 100 万、官网宣传 1 亿，模型 id 改 `Xing4.0-29B-A4B`）；遗留小项：`siliconflow-02` 左下角账号归属名建议裁剪后再提交，两张「新建」弹窗可择机换成创建成功（显示 Key）画面
 - [ ] **superagent 对接（往后排）**：2026-11-15 讨论降级——产品转向轻量团队版后受众是小团队管理员，agent 舰队叙事不再是产品需求；P0 后半（Router / Worker 分别指定模型）、P1（Worker 档位）、P2（运维 policy）暂缓，DSH 当模型底座的能力已被实测覆盖无需再验；仅保留 P3（吸收三条设计原则到维护层，见 [行动清单](planrouter-superagent-integration.md)），随维护层迭代渐进
 - [x] **正式试用 → 打 tag 发版**（2026-11-27 勘误）：11-23 实际发布的是 v1.0.0b1 **预发布**（GitHub Release / PyPI / Docker Hub 均为 Pre-release 标记）；11-24 定版提交 `12cb535` 才把版本升到 1.0.0、classifier 回 `Production/Stable` 并删除 prerelease 门测试；既有 v1.0.0 tag/Release 仍指向 11-17 旧代码且标着「Beta 预发布」，PyPI 1.0.0 亦为旧版占用——正式版改以 **v1.0.1** 发布（tag 推送触发 CI 出 PyPI / GitHub Release / Docker latest）
+- [ ] **Claude Code 内置名显式映射**：客户端未设 `ANTHROPIC_MODEL` 时会用内置的 `claude-sonnet-5` 等名字发辅助调用（上下文压缩/总结，特征：非流式、大上下文、与主请求秒级相邻），当前走 fallback 内部调度；可在渠道加显式映射或引导设 `ANTHROPIC_MODEL`，让这些调用可控可观测
 
 ---
 
@@ -113,6 +121,8 @@
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-07 | **1.1.6 变更集整理完毕（待打 tag 发布）**：套餐到期前自动烧量调度（真实余量数据源 + `PlanDrainRunner` 零网络调度 + `drain_auto_alias` 门控）；会话粘滞默认关闭（`sticky_minutes: 0`，启用时绝对过期不续期）；effort 档位跨协议转发（`forward_reasoning_effort`，xhigh/max 降档 high）；火山 Coding 套餐模型清单修复（补齐 16 个 + 清除套餐实例污染 + 拉取保留已配置映射）；维护新增模型改审核采纳；多渠道重复声明改热备提示；余量口径统一（徽标与订阅页同窗口、区分未知与真实 0%）。文档同步：[release-1.1.6.md](release-1.1.6.md)、billing-priority §7.1、architecture §5/§9/§10、scoring §3.3。全量回归 1595 passed + 192 subtests |
+| 2026-12-06 | **v1.1.5 发布**（补记：本行在 1.1.6 文档整理时补录，当时漏加更新记录）：Windows 安装包瘦身 190 MB → ~35 MB——DSH 客户端改控制台一键按需安装（npmmirror 主源 + nodejs.org 兜底、进度实时显示、离线 zip 兜底、只使用 Facet 自有运行时、下载代理自适应含 PAC）；npm 构建垃圾清理 + Inno Excludes 双保险；手册 PNG 无损压缩 66→44 MB；macOS 安装脚本同步移除捆绑。中心服务默认地址切换 `center.aifacet.cn`（独立证书，老域名并存）。详见 [release-1.1.5.md](release-1.1.5.md) |
 | 2026-12-05 | **v1.1.4 发布**（发版流程已固化为 `.claude/skills/facet-release/SKILL.md`，本次按 skill 执行）：跨协议回退——`defaults.cross_protocol_fallback` 默认开，anthropic 入口在本协议候选全空时改用另一协议同名路由链再选一次（转换在渠道边界现场完成），Claude Code 可直接吃到整个 openai 渠道池；exact 请求绝不降级；审计新增 `cross_protocol` 字段与 `X-Routed-Cross-Protocol` 响应头；tool_result 内图片块转 user 消息。**PyPI 渠道恢复**：release.yml 的 publish to PyPI 步骤首次实战，`pip install facet-models==1.1.4` 真实可用；PyPI 页面新增 Documentation/Repository/Changelog 链接；版本号三处统一 1.1.4（gateway 从 1.1.0 欠账补齐）；控制台缓存版本 20261205-01。消息页中心设置排版修复。全量回归 1502 passed + 192 subtests |
 | 2026-12-04 | Docker `:1.1.3` 补发：手动 workflow_dispatch 跑 publish-image（run `47329014121`），产出 `hsliup/facet:1.1.3` 与 `:latest` 双 tag（manifest sha `3953ffd…`）；此前 v1.1.3 tag 推送未触发 publish-image，Docker Hub 停在 1.1.2。**官网 pip 卡片已下架**（PyPI 无 1.1.x、命令必失败），pip 渠道说明补齐：`pyproject.toml` 加 Documentation/Repository/Changelog 三个 `[project.urls]`，README 安装表版本 1.1.0→1.1.3 并新增「pip 装完的三步」；`release.yml` 新增 publish to PyPI 步骤（PYPI_API_TOKEN 未配则跳过、同版本 400 幂等放行），下次发版验证 |
 | 2026-12-04 | 密钥手册状态勘误：手册截图早已于 2026-11-27 全部补齐（96 张、20 家全覆盖），同步修正三处过时描述——`api-key-guide.md` 开头「📷 截图位待补」改为实拍截图口径、PROGRESS.md「使用文档」浮窗条目移除「截图未补显示占位提示」、「已完成」密钥手册条目改为补齐完成态；历史记录与 `app.js` 截图加载失败兜底文案保留不动 |

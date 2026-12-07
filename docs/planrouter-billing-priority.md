@@ -1,6 +1,6 @@
 # PlanRouter：显式模型名的计费优先路由
 
-状态：已实现并部署（2026-11-14；同日到期比值排序与控制台徽标为同日增强）。本文记录设计动机、判定规则与实现位置，避免后续遗忘。
+状态：已实现并部署（2026-11-14；同日到期比值排序与控制台徽标为同日增强；2026-12-06 增加「真实余量 + auto 链参与 + 后台调度」的套餐烧量，见 §7.1）。本文记录设计动机、判定规则与实现位置，避免后续遗忘。
 
 ## 1. 背景与目标
 
@@ -19,8 +19,9 @@
 用户确认的两条决策：
 
 1. 免费层排在**包月之后、按量之前**（不是最优先）。
-2. **只在显式指定模型名（exact 匹配）时生效**；调用 `facet-auto` / `facet-free` 等内部别名时
-   保持原链内调度逻辑。
+2. **（初版决策）** 只在显式指定模型名（exact 匹配）时生效；调用 `facet-auto` /
+   `facet-free` 等内部别名时保持原链内调度逻辑。2026-12-06 起这条被放宽：auto/fallback
+   链在有真实套餐余量数据时也参与计费排序，见 §7.1。
 
 ## 2. 生效范围
 
@@ -29,8 +30,8 @@
 | 请求模型名形态 | mode | 是否计费排序 |
 |---|---|---|
 | 命中某启用渠道 `models` 的显式键（如 `deepseek-v4.1-flash`、`glm-5.3-flash`；不带 `X-Route` 头时扫**全部启用渠道**，带 `X-Route` 头时只扫该链） | `exact` | **是** |
-| `facet-auto` / `facet-cheap` / `facet-free` / `facet-agent` / `auto:` / `facet:` 前缀 | `auto` / 内部调度 | 否，保持链序 |
-| 未匹配任何显式键 | **拒绝（400）**——`fallback_unknown` 默认 `false`；老配置显式开启后才走内部调度 | 否 |
+| `facet-auto` / `facet-cheap` / `facet-free` / `facet-agent` / `auto:` / `facet:` 前缀 | `auto` / 内部调度 | **有条件**：`drain_auto_alias`（默认开）且候选中存在带真实余量的套餐渠道时借用 `_billing_order`，否则保持链序（见 §7.1） |
+| 未匹配任何显式键 | **拒绝（400）**——`fallback_unknown` 默认 `false`；老配置显式开启后才走内部调度 | 走内部调度时与 auto 共用同一 drain 门控 |
 
 注意：只有**显式键**算 exact；靠通配符（`*`）映射出来的模型不属于 exact，仍按原逻辑。
 
@@ -115,9 +116,11 @@ OpenRouter 仅 `:free` 后缀算免费）判定。这样同一个聚合渠道可
 - **多订阅关联**取最早到期日；一个渠道挂多条订阅时不累加额度。同日到期的多条订阅取 burn 比值更高的一条。
 - **包月无到期日**的渠道（如 `opencodego免费`，`business_line=coding` 但未在订阅页登记）排
   `(1, 0.0, 0.0)`，位于有日期包月之后、免费层之前——符合「它是包月」的事实，只是不知道该何时催续费。
-- **剩余额度仅来自订阅页手工记账**（`quota_limit` / `quota_used`）：不实时调厂家接口，
-  不参与跨到期日的排序（跨日仍纯按到期时间）；没记账的渠道在同日 tiebreak 中退化为链序。
-  额度真正耗尽的渠道靠既有的 429 / 配额冷却机制绕开。
+- **剩余额度数据源（2026-12-06 起）**：优先读厂家管理面套餐窗口的真实余量（由
+  `PlanDrainRunner` 后台刷新到 TTL 缓存，调度路径只读缓存、不打厂家接口）；厂家数据
+  缺失时才回退订阅页手工记账（`quota_limit` / `quota_used`）；两者皆无记 0，同日
+  tiebreak 退化为链序。跨到期日排序也已纳入（drain 值 = 剩余率 ÷ 剩余天数），不再纯按
+  到期时间。额度真正耗尽的渠道另有既有的 429 / 配额冷却机制兜底。
 - **跨链候选（2026-11-24 起）**：不带 `X-Route` 时候选是全部映射了该名字的启用
   渠道（按 router.json 配置顺序进入排序），路由链不再是 exact 匹配的门槛；带
   `X-Route` 头时尊重调用方，仍只在指定链内排序。
@@ -131,17 +134,32 @@ OpenRouter 仅 `:free` 后缀算免费）判定。这样同一个聚合渠道可
 | `test_exact_request_drains_soonest_plan_first` | 到期升序：快到期的包月 → 晚到期包月 → 无日期包月 → 免费 → 按量 |
 | `test_expired_subscription_leaves_plan_undated` | 订阅过期后渠道降为 `(1, 0.0, 0.0)`，不再参与到期排序 |
 | `test_linked_subscription_marks_channel_monthly` | payg 渠道挂上订阅后 rank 变为 0 且排到最前 |
-| `test_auto_alias_keeps_chain_order` | `auto` 请求保持控制台链序，计费排序不介入 |
+| `test_auto_alias_keeps_chain_order` | 无余量数据时 `auto` 保持控制台链序，计费排序不介入（向后兼容锚点） |
 | `test_free_tier_beats_payg_but_not_plans` | 免费层在按量之前、包月之后 |
 | `test_same_expiry_fuller_plan_drains_first` | 同日到期的两个包月，记账剩余多者（burn 比值高）排前 |
 | `test_ui_state_exposes_billing` | `ui_state()` 每渠道带 `billing {group, expiry, burn}` |
+
+烧量调度（2026-12-06，同文件 `PlanWindowRemainingTests` / `DrainOrderTests` / `PlanDrainRunnerTests`）：
+
+| 用例 | 断言 |
+|---|---|
+| `test_percent_only_window_inverts_to_remaining` / `test_absolute_window_remaining` | `_plan_window_remaining` 反向换算与绝对窗口 |
+| `test_monthly_window_preferred` / `test_fallback_to_latest_reset_window` | 窗口选择优先级 |
+| `test_clamp_bounds` | percent>100、used>quota、quota=0、空 windows 边界 |
+| `test_detail_distinguishes_unknown_from_exhausted` | 区分「未知」与「真实 0%」 |
+| `test_auto_drains_urgent_plan_first` | 有真实余量时 auto 把最紧急套餐提到链首 |
+| `test_auto_without_plan_data_keeps_chain_order` | 无快照链序不变 |
+| `test_zero_remaining_no_activate` / `test_expired_not_drained` | 烧尽/过期不激活 drain |
+| `test_fetch_error_fallback` / `test_sticky_channel_still_pinned_under_drain` / `test_free_alias_unaffected_under_drain` / `test_drain_auto_alias_switch_off` | 失败回退、粘滞钉首、免费豁免、开关关闭 |
+| `test_constructor_refreshes_billing_with_loaded_subscriptions` | 启动期计费排序（依赖修复后的初始化顺序） |
 
 容器实测（2026-11-14，`facet-router-1`）：
 
 ```
 glm-5.3-flash      → 火山引擎codingplan0241(12-10) → 火山引擎agentplan6198(12-13) → opencodego(12-14)
 deepseek-v4.1-flash→ 火山引擎codingplan0241 → 火山引擎agentplan6198 → opencodego → 百炼免费
-facet-auto         → 保持原链序（mode=auto，未受计费排序影响）
+facet-auto         → 无余量数据时保持原链序；2026-12-06 起有真实套餐余量时
+                     借用计费排序（如 codingplan0241 最紧急则提到链首）
 ```
 
 ## 7. 已落地的演进与后续可选方向
@@ -151,9 +169,39 @@ facet-auto         → 保持原链序（mode=auto，未受计费排序影响）
 - 同日到期 tiebreak：`_burn_ratio`（剩余额度比例 / 剩余天数），剩得多的先调用。
 - 控制台渠道卡片计费徽标（`billingBadge`）+ `ui_state` 暴露 `billing` 字段。
 
+已落地（2026-12-06 增强，见 §7.1）：
+
+- 剩余额度参与**跨**到期日排序（drain 值 = 剩余率 ÷ 剩余天数），不再纯按到期时间。
+- auto/fallback 链在有真实余量数据时参与计费排序（`drain_auto_alias` 可关）。
+
+### 7.1 套餐到期前自动烧量（2026-12-06）
+
+背景：用户有三个付费套餐即将到期且余量未用完，希望网关优先把流量打到「剩余量 ÷ 剩余
+天数」比值最大的渠道自动烧完，到期后恢复常态。原有计费排序有两个缺口：手工记账
+`quota_limit` / `quota_used` 全为 null（`_burn_ratio` 恒 0），且 auto 别名明确绕过
+`_billing_order`。
+
+实现要点：
+
+- **数据源**：厂家管理面套餐窗口。绝对窗口 `(quota-used)/quota`；percent 型窗口
+  `(100-percent)/100`（percent 是已用百分比，已实测确认方向）。窗口优先 monthly，无则取
+  `reset_ts` 最晚者；clamp [0,1]。`_plan_window_remaining_detail` 区分「未知」与「真实 0%」。
+- **零网络调度**：`App._peek_vendor_plan` 只读窥视 TTL 缓存（`inline=False`，无快照返回 None，
+  不内联 fetch）；`PlanDrainRunner`（`ScheduledTask`，首延迟 90 秒）每 `plan_drain_hours`
+  （默认 1 小时，0 关闭）后台 `refresh_plan_drain()` → `plan_for()` 预热缓存。控制台订阅页
+  与 429 冷却路径也顺带预热。
+- **门控**：auto/fallback 链仅在 `drain_auto_alias`（默认开）且 `_drain_active`（候选与
+  `drain_ranks` 相交，即存在真实 >0 余量）时才借用 `_billing_order`；无数据完全保持链序
+  （向后兼容，`test_auto_alias_keeps_chain_order` 仍绿）。exact 路径不受开关影响，始终排序。
+- **自然收尾**：订阅过期后 `_refresh_billing_ranks` 跳过 + `block_expired_channels` 封锁 +
+  drain_ranks 无该渠道 → 自动恢复常态。烧尽的窗口（真实 0%）退出 drain；`_plan_reset_cooldown`
+  主调用点算出冷却后追加一次 `_refresh_billing_ranks` 立即让烧尽的渠道退出优先。
+- **启动安全**：`App.__init__` 首次 `_refresh_billing_ranks()` 移到 `_load_vendor_quota()`
+  之后——原位置会在 `plan_entries` / `_plan_lock` 初始化前经 `_peek_vendor_plan()` 访问它们，
+  带套餐凭据的配置启动即 AttributeError。
+
 后续可选：
 
-- 剩余额度参与**跨**到期日排序（如「剩 90% 只剩 5 天」提到「剩 10% 还有 20 天」之前），
-  需要厂家额度自动同步才能可靠。
 - 订阅页 UI 增加「计费优先级」列，让用户直接看到排序依据。
 - 支持渠道级手工覆盖 rank（例如强制某渠道最优先）。
+- Claude Code 内置名（`claude-sonnet-5` 等）的显式映射，让辅助调用可控可观测。

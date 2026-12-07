@@ -114,15 +114,17 @@
      按名转移链，与渠道是否在某条链里无关），带 `X-Route` 头时只在指定链内匹配；
      不匹配 → 默认直接拒绝（400），`fallback_unknown: true` 的老配置才走
      fallback 内部调度（保底只属于内部名，见 §7）。
-3. **渠道选择**（`StateStore.pick`）：粘性会话优先 → free 档优先轮换
+3. **渠道选择**（`StateStore.pick`）：会话粘滞（`sticky_minutes`，**默认 0 关闭**；显式
+   开启时把绑定的渠道钉在最前，绝对过期不续期）→ free 档优先轮换
    （`_rotate_tier`，仅内部调度参与）→ 过滤冷却 / 限速 / 禁用渠道 → exact 候选
    按计费优先排序、内部调度候选按时间衰减分数稳定排序；目录确证缺该模型则软跳过
    该渠道。**exact 候选全部冷却时不再降级到链内 auto 模型**：没有同名渠道可
    转移就返回 503（`channel_status` 列出每个同名渠道的状态），指定的模型名
    不会被偷换成别的模型。
-   **显式模型名（exact）另有计费优先规则**：包月套餐（快到期的在前）→ 免费层 → 按量付费，
-   内部别名（`facet-auto` / `facet-free`）不适用，详见
-   [planrouter-billing-priority.md](planrouter-billing-priority.md)。
+   **计费优先规则**：包月套餐（快到期的在前，同日按真实余量÷剩余天数）→ 免费层 → 按量付费。
+   显式模型名（exact）始终适用；`facet-auto` / `facet-free` 等内部别名在
+   `drain_auto_alias`（默认开）且候选含真实套餐余量时借用同一排序，否则保持链序，详见
+   [planrouter-billing-priority.md](planrouter-billing-priority.md) §7.1。
 4. **逐候选转发**（`_forward`，≤ `max_failover` + 1 次；瞬时网络错误原地重试）：
    渠道 `proxy` 出站 + `defaults.timeout`；429 / 配额耗尽 → `parse_cooldown`
    （Retry-After / reset 头优先，日配额冷却到 UTC 零点）→ 标记冷却（half-open 探活）；
@@ -158,7 +160,7 @@
 | 键 | 内容 |
 |---|---|
 | `listen` | host / port / api_key / admin_key（支持 `env:VAR` 引用） |
-| `defaults` | cooldown_minutes（默认 300）、max_failover、sticky_minutes、timeout、track_stream_usage、preempt_quota、catalog_refresh_hours、maintenance_hours、free_align_hours、network_retries、score_halflife_hours 等 |
+| `defaults` | cooldown_minutes（默认 300）、max_failover、sticky_minutes（默认 0＝关闭会话粘滞）、timeout、track_stream_usage、preempt_quota、catalog_refresh_hours、maintenance_hours、free_align_hours、network_retries、score_halflife_hours、forward_reasoning_effort（默认 false）、plan_drain_hours（默认 1.0，0 关闭）、drain_auto_alias（默认 true）等 |
 | `models` | branded 映射、fallback_unknown、fallback_route |
 | `channels[]` | name / protocol / base_url / upstream_path / api_key / models / priority / cooldown_minutes / rate / proxy / tier / enabled |
 | `routes[]` | 命名路由链（protocol + channels，支持 `$free` 宏展开全部 free 渠道） |
@@ -193,8 +195,13 @@ listen key / 渠道 key / 代理 / webhook 均经此解析，密钥不落配置�
 ## 9. 自维护子系统
 
 - **每日维护**（MaintenanceRunner）：刷新模型目录 → 可确认修复自动应用（先备份）→
-  刷新套餐与厂家模型清单 → LLM 顾问意见 → **applied / suggestions / alerts 三桶**，
+  刷新套餐与厂家模型清单（**新增模型只生成待审核建议，采纳后才写入**；确认下架与
+  明确的套餐实例污染可自动清理）→ LLM 顾问意见 → **applied / suggestions / alerts 三桶**，
   落内存 + maintenance.jsonl（超过 2MB 自动只保留最近 500 条，重启后由此恢复最近报告）。定时与控制台按钮共用互斥锁，重复触发直接跳过。
+- **套餐余量调度**（PlanDrainRunner，`defaults.plan_drain_hours` 默认 1 小时，0 关闭）：
+  逐订阅 `plan_for()` 拉厂家窗口真实余量写入 TTL 缓存，再 `_refresh_billing_ranks()` 喂
+  `billing_ranks` / `drain_ranks`，让快到期且余量多的套餐在计费排序里前置（详见
+  [planrouter-billing-priority.md](planrouter-billing-priority.md) §7.1）。调度路径只读缓存、零网络。
 - **免费池**：仅 tier:free 渠道捐候选 → 合成文档页测验（全对才入持久化队列）→
   干活前复验，失败即除名；全量体检（实测免费模型映射）定时每 6h 自动跑
   （`defaults.free_verify_hours`，0 关闭），与控制台按钮互斥。
@@ -219,11 +226,13 @@ listen key / 渠道 key / 代理 / webhook 均经此解析，密钥不落配置�
 1. **模型事实表 + CLI**：`facet "模型名"` 解析、`facet --free --tools …` 筛选、
    `verify_claims` 对声明能力跑真实请求；表每周双源同步 + 质量门 + 人工标注保留。
 2. **双协议路由网关**：OpenAI / Anthropic / Responses 三端点；auto 链、branded 别名
-   （facet-auto / facet-cheap）、精确匹配、fallback 链；priority 故障转移、429 / 配额
-   冷却与抢占、粘性会话、评分轮换、渠道出站代理、全链路审计与响应头核对。
-3. **套餐订阅管理**：月费 / 到期 / 提醒 / 过期停用 / 月度报表。
-4. **自我维护**：每日三桶维护、免费池测验队列、免费额度对齐 sweep、免费模型定时体检、
-   能力分定时刷新、磁盘与写盘告警、维护日志查看器。
+   （facet-auto / facet-cheap）、精确匹配、fallback 链；跨协议回退、priority 故障转移、
+   429 / 配额冷却与抢占、会话粘滞（默认关闭）、评分轮换、渠道出站代理、
+   effort 档位转发、全链路审计与响应头核对。
+3. **套餐订阅管理**：月费 / 到期 / 提醒 / 过期停用 / 月度报表；到期前按真实余量
+   自动烧量调度。
+4. **自我维护**：每日三桶维护（新增模型走审核采纳）、免费池测验队列、免费额度对齐
+   sweep、免费模型定时体检、能力分定时刷新、磁盘与写盘告警、维护日志查看器。
 5. **控制台**：零构建中文 UI（仪表板 / 渠道 / 路由链 / 模型接入 / 套餐订阅 / 厂家 /
    自维护 / 用量 / 请求日志）；搜索过滤、冷却高亮、行内测试、厂家手册页内浮窗。
 6. **首启与部署**：零密钥首启种子；多阶段 Docker 镜像 + compose 栈（mock 冒烟上游）、
