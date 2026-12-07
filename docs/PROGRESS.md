@@ -43,6 +43,8 @@
 - [x] **维护新增模型改审核采纳**（`30d8795`）：自动维护刷新厂家/套餐模型清单时新增候选不再直接写入，生成待审核建议由运维采纳；理由——厂家文档和 `/models` 经常只暴露别名或部分表格，「不在响应里」不等于「退出了套餐」，自动删除会误伤；定时刷新不再对候选发 chat 探测（省 token），手动刷新才探测并作为审核证据；采纳接口按 kind 分流（厂家模式 / 订阅清单 / 渠道映射）
 - [x] **多渠道重复声明改为热备提示**（`7da76bb`）：渠道页配置体检此前把「同一模型被多个启用渠道声明」报成配置冲突，实际是多供应商热备（按链序首选、失败或冷却自动接管）；现改为独立中性横幅「多渠道热备已启用」，可关闭本次会话不再打扰，配置体检只留真正要处理的密钥问题
 - [x] **余量口径统一**（`d9c719e`）：渠道计费徽标与「套餐订阅」表统一显示「剩 N%」，取自同一余量窗口（优先 monthly），不再用「burn × 到期天数」反推；区分余量未知与真实 0%；Agent 套餐窗口补 `percent` 字段与 Coding 套餐口径一致；渠道卡片徽标不按到期日折算
+- [x] **模型级 API 不支持冷却与非对话候选过滤**（未提交）：`hitem3d`、`doubao-seed-translation` 等目录工具模型曾被自动链路反复当作聊天模型，确定性 400 只触发 30 秒渠道冷却；现对明确的“模型不支持此 API / `model` 参数无效”400/422 按 `not_found_cooldown_hours`（默认 24 小时）做线模型冷却，聊天自动选路、同渠道替补和 Agent 候选统一排除翻译/3D/视频/向量等非对话模型，并跳过冷却中的替补；`embedding` 路由保持独立。全量回归 1600 passed + 192 subtests
+- [x] **流式首字节等待 10 秒调整为 20 秒**（未提交）：近期 502 多为上游首字节超时而非明确 502 响应，大上下文 prefill、厂家排队和链路抖动均可能触发；总超时仍 120 秒、首字节后的块间空闲超时仍 60 秒，`defaults.first_byte_timeout` 可覆盖。架构文档与用户故障排查指南已同步
 
 ### 网关层 · 自我维护
 
@@ -121,6 +123,7 @@
 
 | 日期 | 内容 |
 |---|---|
+| 2026-12-07 | 修复免费渠道反复选中非对话模型：模型明确不支持当前 API 时进入 24 小时模型级冷却，自动选路/替补/Agent 候选过滤翻译、3D、视频、向量等非对话模型；流式首字节超时默认 10→20 秒（总超时 120 秒、块间空闲 60 秒不变），同步架构配置表与用户排查指南。全量回归 1600 passed + 192 subtests |
 | 2026-12-07 | **v1.1.6 发布**（按 facet-release skill 执行）：套餐到期前自动烧量调度（真实余量数据源 + `PlanDrainRunner` 零网络调度 + `drain_auto_alias` 门控）；会话粘滞默认关闭（`sticky_minutes: 0`，启用时绝对过期不续期）；effort 档位跨协议转发（`forward_reasoning_effort`，xhigh/max 降档 high）；火山 Coding 套餐模型清单修复（补齐 16 个 + 清除套餐实例污染 + 拉取保留已配置映射）；维护新增模型改审核采纳；多渠道重复声明改热备提示；余量口径统一（徽标与订阅页同窗口、区分未知与真实 0%）。verify 上报中心 verified → 中心 API 触发 release；GitHub Release 产物齐全（安装包 72MB + 签名 + wheel + 账本），PyPI 1.1.6 实测安装通过，Docker `:1.1.6` + `:latest` 双 tag；Gitee Release 同步（安装包 76MB + wheel 附件）；生产容器切到 1.1.6（healthy、/health ok、9 渠道可用、轮换正常、烧量任务运行）；官网 aifacet.cn 联动 1.1.6（pip 卡片实测放行）；清理服务器旧镜像释放磁盘（保留 1.1.5 回滚）。全量回归 1595 passed + 192 subtests。详见 [release-1.1.6.md](release-1.1.6.md) |
 | 2026-12-06 | **v1.1.5 发布**（补记：本行在 1.1.6 文档整理时补录，当时漏加更新记录）：Windows 安装包瘦身 190 MB → ~35 MB——DSH 客户端改控制台一键按需安装（npmmirror 主源 + nodejs.org 兜底、进度实时显示、离线 zip 兜底、只使用 Facet 自有运行时、下载代理自适应含 PAC）；npm 构建垃圾清理 + Inno Excludes 双保险；手册 PNG 无损压缩 66→44 MB；macOS 安装脚本同步移除捆绑。中心服务默认地址切换 `center.aifacet.cn`（独立证书，老域名并存）。详见 [release-1.1.5.md](release-1.1.5.md) |
 | 2026-12-05 | **v1.1.4 发布**（发版流程已固化为 `.claude/skills/facet-release/SKILL.md`，本次按 skill 执行）：跨协议回退——`defaults.cross_protocol_fallback` 默认开，anthropic 入口在本协议候选全空时改用另一协议同名路由链再选一次（转换在渠道边界现场完成），Claude Code 可直接吃到整个 openai 渠道池；exact 请求绝不降级；审计新增 `cross_protocol` 字段与 `X-Routed-Cross-Protocol` 响应头；tool_result 内图片块转 user 消息。**PyPI 渠道恢复**：release.yml 的 publish to PyPI 步骤首次实战，`pip install facet-models==1.1.4` 真实可用；PyPI 页面新增 Documentation/Repository/Changelog 链接；版本号三处统一 1.1.4（gateway 从 1.1.0 欠账补齐）；控制台缓存版本 20261205-01。消息页中心设置排版修复。全量回归 1502 passed + 192 subtests |

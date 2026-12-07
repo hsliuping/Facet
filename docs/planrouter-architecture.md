@@ -126,9 +126,18 @@
    `drain_auto_alias`（默认开）且候选含真实套餐余量时借用同一排序，否则保持链序，详见
    [planrouter-billing-priority.md](planrouter-billing-priority.md) §7.1。
 4. **逐候选转发**（`_forward`，≤ `max_failover` + 1 次；瞬时网络错误原地重试）：
-   渠道 `proxy` 出站 + `defaults.timeout`；429 / 配额耗尽 → `parse_cooldown`
-   （Retry-After / reset 头优先，日配额冷却到 UTC 零点）→ 标记冷却（half-open 探活）；
-   上一响应 remaining=0 时 [quota.py](../src/facet/gateway/quota.py) **提前抢占冷却**。
+   渠道 `proxy` 出站 + `defaults.timeout`（默认 120 秒）。流式请求及“上游流式、
+   网关聚合为非流式”的请求受 `first_byte_timeout`（默认 **20 秒**）约束，覆盖建连、
+   响应头和第一块响应体；首字节到达后改用 `stream_idle_timeout`（默认 60 秒）
+   限制块间空闲。大上下文 prefill、厂家排队或链路抖动都可能耗尽首字节窗口，
+   因此审计中的 `transient_network` / 502 不等同于网络断开。429 / 配额耗尽 →
+   `parse_cooldown`（Retry-After / reset 头优先，日配额冷却到 UTC 零点）→
+   标记冷却（half-open 探活）；确定性的“模型不支持此 API / `model` 参数无效”
+   400/422 与 404 缺模型一样走 `not_found_cooldown_hours`（默认 24 小时）的
+   **模型级冷却**，普通瞬时 400/网络错误仍为短冷却。聊天自动选路、同渠道替补和
+   Agent 候选统一跳过翻译、3D、视频、向量等非对话模型及冷却中的线模型；
+   `embedding` 路由不受该聊天过滤影响。上一响应 remaining=0 时
+   [quota.py](../src/facet/gateway/quota.py) **提前抢占冷却**。
 5. **中继与记账**：成功 `_relay`（流式 SSE 从 usage 块汇总 token）→ 绑定粘性会话 →
    每次尝试写 requests.jsonl + usage.json → 全败返回 503（带逐渠道失败明细）。
 
@@ -160,7 +169,7 @@
 | 键 | 内容 |
 |---|---|
 | `listen` | host / port / api_key / admin_key（支持 `env:VAR` 引用） |
-| `defaults` | cooldown_minutes（默认 300）、max_failover、sticky_minutes（默认 0＝关闭会话粘滞）、timeout、track_stream_usage、preempt_quota、catalog_refresh_hours、maintenance_hours、free_align_hours、network_retries、score_halflife_hours、forward_reasoning_effort（默认 false）、plan_drain_hours（默认 1.0，0 关闭）、drain_auto_alias（默认 true）等 |
+| `defaults` | cooldown_minutes（默认 300）、max_failover、sticky_minutes（默认 0＝关闭会话粘滞）、timeout（默认 120）、first_byte_timeout（默认 20）、stream_idle_timeout（默认 60）、not_found_cooldown_hours（默认 24，亦用于确定性的模型 API 不支持错误）、track_stream_usage、preempt_quota、catalog_refresh_hours、maintenance_hours、free_align_hours、network_retries、score_halflife_hours、forward_reasoning_effort（默认 false）、plan_drain_hours（默认 1.0，0 关闭）、drain_auto_alias（默认 true）等 |
 | `models` | branded 映射、fallback_unknown、fallback_route |
 | `channels[]` | name / protocol / base_url / upstream_path / api_key / models / priority / cooldown_minutes / rate / proxy / tier / enabled |
 | `routes[]` | 命名路由链（protocol + channels，支持 `$free` 宏展开全部 free 渠道） |
