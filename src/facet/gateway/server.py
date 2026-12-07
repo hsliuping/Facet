@@ -51,7 +51,7 @@ from .core import (
     StateStore, channel_ref,
     apply_upstream_headers,
     body_has_vision, channel_takes_images, dispatch_wire_model,
-    ensure_channel_ids, explicit_models,
+    ensure_channel_ids, explicit_models, is_chat_model,
     open_with_proxy, parse_cooldown, parse_config, parse_free_quota,
     resolve_model, resolve_secret, upstream_path_for, vision_wire,
     open_upstream,
@@ -5308,7 +5308,11 @@ class App:
                 continue
             scores = self.store.scores_for(channel.name)
             for wire in (self.store.catalog_view(channel.name).get("models") or []):
+                if not is_chat_model(wire):
+                    continue
                 if (channel.name, wire) in dead:
+                    continue
+                if not self.store.states[channel.name].model_available(time.time(), wire):
                     continue
                 if self.free_quota_exhausted(channel, wire):
                     continue
@@ -5887,8 +5891,12 @@ class App:
         so they are never silently swapped in for a chat request.
         """
         best, best_ratio = "", None
+        now = time.time()
+        state = self.store.states[channel.name]
         for alt in dict.fromkeys(str(w) for w in channel.models.values()):
             if not alt or alt in ("*", wire):
+                continue
+            if not is_chat_model(alt) or not state.model_available(now, alt):
                 continue
             status = self.free_quota_status(channel, alt)
             if status is None or status["exhausted"]:
@@ -8445,7 +8453,7 @@ class App:
                 delivery["bad_request"] = str(exc)[:300]
             return (400, "bad_request", 0.0)
         try:
-            # 流式：首字节快速判死（挂死的上游 10s 就轮换），首字节之后
+            # 流式：首字节快速判死（默认 20s，可由 defaults 覆盖），首字节之后
             # 由 channel.timeout 约束块间空闲间隔；非流式经聚合路径同样
             # 用首字节判死（上游流式返回，首 token 秒级）。
             fb = self.config.defaults.first_byte_timeout if (stream or aggregate) else None

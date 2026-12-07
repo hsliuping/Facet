@@ -15,8 +15,9 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from .core import (ANTHROPIC, OPENAI, PROTOCOLS, VERSIONED_BASE, open_with_proxy,
-                   resolve_secret, upstream_path_for, apply_upstream_headers)
+from .core import (ANTHROPIC, OPENAI, PROTOCOLS, VERSIONED_BASE, is_chat_model,
+                   open_with_proxy, resolve_secret, upstream_path_for,
+                   apply_upstream_headers)
 
 DEFAULT_TIMEOUT = 8.0
 # The console's test button is a single manual click, so it can afford to wait
@@ -419,22 +420,6 @@ def parse_model_list(payload) -> list[str]:
             if isinstance(name, str) and name:
                 ids.add(name)
     return sorted(ids)
-
-
-# Vendor catalogs list every registered id; ids matching these fragments are
-# embedding/speech/OCR/guard utilities that cannot answer a chat completion.
-NON_CHAT_PATTERNS = (
-    "embed", "reward", "rerank", "clip", "riva", "guard", "content-safety",
-    "parse", "detector", "diffusion", "kosmos", "deplot", "fuyu", "neva",
-    "vila", "transcribe", "tts", "asr", "speech", "whisper", "ocr",
-    "seedream", "seedance",
-)
-
-
-def is_chat_model(model: str) -> bool:
-    """Heuristic: False for ids that cannot serve chat completions."""
-    low = str(model).lower()
-    return not any(p in low for p in NON_CHAT_PATTERNS)
 
 
 def is_embedding_model(model) -> bool:

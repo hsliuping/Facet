@@ -391,6 +391,17 @@ def parse_cooldown(
         return False, 0.0, ""
     if status == 404 and not_found_hours > 0:
         return True, min(not_found_hours * 3600.0, max_hours * 3600.0), "http_404_not_found"
+    # A deterministic "this model does not implement this API" verdict is not
+    # a transient 400. Without this, catalog utilities such as translation/3D
+    # ids were retried every 30 seconds and failover kept selecting them.
+    if (status in (400, 422) and not_found_hours > 0 and "model" in low
+            and any(marker in low for marker in (
+                "does not support this api", "not support this api",
+                "unsupported api", "not supported by this api",
+                "not supported for this api", "invalid parameter `model`",
+                "invalid parameter model"))):
+        return True, min(not_found_hours * 3600.0, max_hours * 3600.0), \
+            "model_api_unsupported"
     quota_like = status in (429, 529) or (
         bool(marker) and status in (400, 403, 409, 422, 429, 500, 502, 503, 504, 529)
     )
@@ -667,7 +678,7 @@ class Defaults:
     # 流式请求的首字节上限（秒）：连接 + 响应头 + 第一块数据必须在这个窗口内
     # 到达，否则按上游挂死立即轮换。首字节之后由 stream_idle_timeout 约束
     # 空闲间隔（读循环跨块阻塞时首字节判死不再生效，必须有独立上限）。
-    first_byte_timeout: int = 10
+    first_byte_timeout: int = 20
     # 流式首字节之后的块间空闲上限（秒）：上游吐了首字节后沉默（思考期或
     # 挂死）超过这个窗口即判死轮换。reasoning 模型可能长时间无可见输出，
     # 但 OpenAI 兼容流式通常持续有 reasoning/content delta，完全沉默即异常。
@@ -885,6 +896,24 @@ def dispatch_wire_model(channel: Channel, requested: str = AUTO_MODEL) -> str | 
     return wildcard or None
 
 
+# Vendor catalogs list every registered id; ids matching these fragments are
+# embedding/speech/OCR/generation utilities that cannot answer a chat request.
+# Keep this in core so ordinary scheduling, sibling substitution and agent
+# candidate ranking all share the same guard (probe.py re-exports it).
+NON_CHAT_PATTERNS = (
+    "embed", "reward", "rerank", "clip", "riva", "guard", "content-safety",
+    "parse", "detector", "diffusion", "kosmos", "deplot", "fuyu", "neva",
+    "vila", "transcribe", "tts", "asr", "speech", "whisper", "ocr",
+    "seedream", "seedance", "translation", "3d",
+)
+
+
+def is_chat_model(model: str) -> bool:
+    """Heuristic: False for ids that cannot serve chat completions."""
+    low = str(model).lower()
+    return not any(p in low for p in NON_CHAT_PATTERNS)
+
+
 def _sibling_wire_model(channel: Channel, state, now: float) -> str | None:
     """同渠道内未冷却的兄弟模型（默认 auto 模型被冻结时的替补）。
 
@@ -896,7 +925,7 @@ def _sibling_wire_model(channel: Channel, state, now: float) -> str | None:
     for value in dict.fromkeys(channel.models.values()):
         if not value or value in ("*", AUTO_MODEL):
             continue
-        if "embed" in value.lower():
+        if not is_chat_model(value):
             continue
         if state.model_available(now, value):
             return value
@@ -1077,7 +1106,7 @@ def parse_config(raw: dict) -> Config:
         sticky_minutes=int(d.get("sticky_minutes", 0)),
         max_cooldown_hours=int(d.get("max_cooldown_hours", 168)),
         timeout=int(d.get("timeout", 120)),
-        first_byte_timeout=int(d.get("first_byte_timeout", 10)),
+        first_byte_timeout=int(d.get("first_byte_timeout", 20)),
         stream_idle_timeout=int(d.get("stream_idle_timeout", 60)),
         track_stream_usage=track_stream_usage,
         nonstream_via_stream=nonstream_via_stream,
@@ -1883,7 +1912,9 @@ class StateStore:
                     detail[name] = "reachable (agent candidates)"
                     continue  # filled from the caller's ranked list below
                 wire = dispatch_wire_model(channel, decision.requested)
-                if wire and self.states[name].model_available(now, wire):
+                chat_capable = route.name == "embedding" or is_chat_model(wire or "")
+                if (wire and chat_capable
+                        and self.states[name].model_available(now, wire)):
                     scheduled.append((channel, wire))
                     detail[name] = f"wire={wire} queued"
                 else:
@@ -1916,7 +1947,10 @@ class StateStore:
                     # mapping so the alias still works.
                     for channel in reachable.values():
                         wire = dispatch_wire_model(channel, decision.requested)
-                        if wire and self.states[channel.name].model_available(now, wire):
+                        chat_capable = (route.name == "embedding"
+                                        or is_chat_model(wire or ""))
+                        if (wire and chat_capable
+                                and self.states[channel.name].model_available(now, wire)):
                             scheduled.append((channel, wire))
                 self._log_pick(protocol, route, model, decision, sticky,
                                skipped, "", scheduled)

@@ -115,6 +115,26 @@ class CooldownTests(unittest.TestCase):
         self.assertEqual(seconds, 30.0)
         self.assertEqual(reason, "transient_http_404")
 
+    def test_model_api_unsupported_400_gets_long_model_cooldown(self):
+        body = (b'{"error":{"code":"InvalidParameter","message":"The parameter '
+                b'`model` specified in the request are not valid: the requested '
+                b'model doubao-seed-translation-250915 does not support this api."}}')
+        quota, seconds, reason = parse_cooldown(
+            400, {}, body, 300, 168, now=1000, not_found_hours=24,
+        )
+        self.assertTrue(quota)
+        self.assertEqual(seconds, 86400.0)
+        self.assertEqual(reason, "model_api_unsupported")
+
+    def test_unrelated_invalid_parameter_400_stays_transient(self):
+        quota, seconds, reason = parse_cooldown(
+            400, {}, b'{"error":{"message":"invalid parameter `messages`"}}',
+            300, 168, now=1000, not_found_hours=24,
+        )
+        self.assertFalse(quota)
+        self.assertEqual(seconds, 30.0)
+        self.assertEqual(reason, "transient_http_400")
+
     def test_daily_429_cools_until_utc_midnight(self):
         # 2026-06-01 12:00 UTC -> 12h until the next UTC midnight.
         now = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -182,15 +202,19 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(cfg.defaults.not_found_cooldown_hours, 24)
         self.assertEqual(cfg.defaults.daily_429_cooldown_hours, 0)
         self.assertEqual(cfg.defaults.network_retries, 1)
+        self.assertEqual(cfg.defaults.first_byte_timeout, 20)
+        self.assertEqual(cfg.defaults.timeout, 120)
         data["defaults"] = {
             "not_found_cooldown_hours": 0,
             "daily_429_cooldown_hours": 12,
             "network_retries": 0,
+            "first_byte_timeout": 15,
         }
         cfg = load_config(write_config(data))
         self.assertEqual(cfg.defaults.not_found_cooldown_hours, 0)
         self.assertEqual(cfg.defaults.daily_429_cooldown_hours, 12)
         self.assertEqual(cfg.defaults.network_retries, 0)
+        self.assertEqual(cfg.defaults.first_byte_timeout, 15)
 
     def test_mixed_protocols_in_one_route_allowed(self):
         # P1-3: payloads are converted at the channel boundary, so a route may
@@ -324,6 +348,25 @@ class RoutingTests(unittest.TestCase):
         self.store.bind_session("s", "plan-a", self.now + 1200)
         self.assertEqual(self.store.session_channel("s", self.now + 2999), "plan-a")
         self.assertIsNone(self.store.session_channel("s", self.now + 3001))
+
+    def test_internal_auto_skips_non_chat_default_and_cools_siblings(self):
+        data = json.loads(json.dumps(BASE))
+        data["channels"][0]["models"] = {
+            "auto": "hitem3d-2-0-251223",
+            "hitem3d-2-0-251223": "hitem3d-2-0-251223",
+            "doubao-seed-translation-250915": "doubao-seed-translation-250915",
+            "glm-5.4": "glm-5.4",
+        }
+        store = StateStore(load_config(write_config(data)))
+        now = time.time()
+        candidates, _ = store.pick(OPENAI, "default", "auto", None, now)
+        plan_a = next(wire for channel, wire in candidates if channel.name == "plan-a")
+        self.assertEqual(plan_a, "glm-5.4")
+        state = store.states["plan-a"]
+        state.mark_cooldown(3600, "model_api_unsupported", now,
+                            per_model=True, wire="glm-5.4")
+        candidates, _ = store.pick(OPENAI, "default", "facet-free", None, now)
+        self.assertNotIn("plan-a", [c.name for c, _ in candidates])
 
     def test_cheap_route_and_model_filter(self):
         candidates, _ = self.store.pick(OPENAI, "cheap", "auto", None, self.now)
@@ -556,6 +599,21 @@ class ModelScopedFailureTests(unittest.TestCase):
         self.assertFalse(state.model_available(now, "wire-a"))
         self.assertTrue(state.model_available(now, "model-a"))
 
+    def test_model_api_unsupported_400_cools_only_that_model(self):
+        status, reason, seconds = self.forward(
+            400,
+            '{"error":{"code":"InvalidParameter","message":"The parameter `model` '
+            'specified in the request are not valid: the requested model wire-a '
+            'does not support this api."}}')
+        self.assertEqual(status, 400)
+        self.assertEqual(reason, "model_api_unsupported")
+        self.assertEqual(seconds, 86400.0)
+        state = self.app.store.states["plan-a"]
+        now = time.time()
+        self.assertTrue(state.available(now, self.channel.rate)[0])
+        self.assertFalse(state.model_available(now, "wire-a"))
+        self.assertTrue(state.model_available(now, "model-a"))
+
     def test_account_out_of_credit_cools_the_channel(self):
         self.forward(
             429,
@@ -578,6 +636,28 @@ class ModelScopedFailureTests(unittest.TestCase):
         self.assertTrue(state.available(now, self.channel.rate)[0])
         self.assertFalse(state.model_available(now, "wire-a"))
         self.assertTrue(state.model_available(now, "model-a"))
+
+    def test_free_substitute_skips_non_chat_and_cooling_models(self):
+        data = json.loads(json.dumps(BASE))
+        data["channels"][0]["tier"] = "free"
+        data["channels"][0]["per_model_quota"] = True
+        data["channels"][0]["free_quota"] = {"tokens": 1_000_000}
+        data["channels"][0]["models"] = {
+            "auto": "hitem3d-2-0-251223",
+            "hitem3d-2-0-251223": "hitem3d-2-0-251223",
+            "doubao-seed-translation-250915": "doubao-seed-translation-250915",
+            "glm-5.4": "glm-5.4",
+            "deepseek-v4-flash": "deepseek-v4-flash",
+        }
+        app = App(load_config(write_config(data)))
+        channel = app.config.channel("plan-a")
+        self.assertEqual(app._free_channel_substitute(
+            channel, "hitem3d-2-0-251223"), "glm-5.4")
+        app.store.states[channel.name].mark_cooldown(
+            3600, "model_api_unsupported", time.time(),
+            per_model=True, wire="glm-5.4")
+        self.assertEqual(app._free_channel_substitute(
+            channel, "hitem3d-2-0-251223"), "deepseek-v4-flash")
 
     def test_per_model_quota_channel_cools_only_the_model(self):
         # 百炼 / 火山引擎 hand every model its own allowance: a plain
