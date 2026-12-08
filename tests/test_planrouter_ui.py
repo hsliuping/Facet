@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import io
 import json
+import re
 import shutil
 import subprocess
 import tempfile
@@ -1036,6 +1037,98 @@ class ConsoleTests(unittest.TestCase):
         # Both channels offer the same registry match; pick whichever
         # _row_better prefers (free beats paid, then higher score).
         self.assertIn(gpt_rows[0]["channel"], ("plan-a", "plan-b"))
+
+
+class DocumentationIntegrityTests(unittest.TestCase):
+    """Keep the shipped guides aligned with the registry and local assets."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = Path(__file__).resolve().parents[1]
+        cls.docs = cls.root / "docs"
+
+    PROVIDER_GUIDE_SECTIONS = {
+        "volcengine": "4.1", "zhipu": "4.2", "bailian": "4.3",
+        "modelscope": "4.4", "xiaomi": "4.5", "moonshot": "4.6",
+        "deepseek": "4.7", "hunyuan": "4.8", "minimax": "4.9",
+        "qianfan": "4.10", "siliconflow": "4.11", "teleai": "4.12",
+        "ctyun-tokenhub": "4.13", "anthropic": "5.1", "openai": "5.2",
+        "xai": "5.3", "google": "5.4", "zai": "5.5",
+        "opencode": "6.1", "commandcode": "6.2", "llm7": "6.3",
+        "nvidia": "3.1", "openrouter": "3.2",
+    }
+
+    def test_provider_guide_covers_every_registered_provider(self):
+        registry = json.loads(
+            (self.root / "src/facet/gateway/providers.json").read_text(encoding="utf-8-sig")
+        )
+        providers = registry.get("providers", registry)
+        guide = (self.docs / "api-key-guide.md").read_text(encoding="utf-8")
+        self.assertEqual(set(self.PROVIDER_GUIDE_SECTIONS),
+                         {p["id"] for p in providers},
+                         "provider docs map must be updated with providers.json")
+        for provider in providers:
+            pid = provider["id"]
+            section = self.PROVIDER_GUIDE_SECTIONS[pid]
+            with self.subTest(provider=pid):
+                # A numbered section is the actionable contract. Merely mentioning
+                # an id in an audit/history row is not enough.
+                self.assertRegex(guide, rf"(?m)^### {re.escape(section)} .+",
+                                 f"docs/api-key-guide.md lacks section {section} for {pid}")
+
+        overview = guide.split("## 二、厂家总览", 1)[1].split("## 三、", 1)[0]
+        numbers = [int(n) for n in re.findall(r"^\| (\d+) \|", overview, re.MULTILINE)]
+        self.assertEqual(numbers, list(range(1, len(providers) + 1)))
+
+    def test_markdown_images_exist_and_have_no_orphans(self):
+        guide_path = self.docs / "api-key-guide.md"
+        guide = guide_path.read_text(encoding="utf-8")
+        refs = re.findall(r"!\[[^\]]*\]\(([^)]+)\)", guide)
+        self.assertEqual(len(refs), 96)
+        used = set()
+        for ref in refs:
+            self.assertFalse(re.match(r"https?://", ref), f"remote image not expected: {ref}")
+            target = (guide_path.parent / ref.split("#", 1)[0]).resolve()
+            self.assertTrue(target.is_file(), f"missing guide image: {ref}")
+            used.add(target)
+        image_dir = self.docs / "images/api-key-guide"
+        actual = {p.resolve() for p in image_dir.glob("*")
+                  if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp")}
+        self.assertEqual(actual, used, "unused/orphan images in api-key-guide directory")
+
+    def test_guides_do_not_present_removed_ide_commands_as_current(self):
+        for name in ("agent-integration.md", "api-key-guide.md"):
+            text = (self.docs / name).read_text(encoding="utf-8")
+            # Revision records intentionally mention commands that were removed;
+            # only the current instructions before that historical section matter.
+            text = text.split("\n## 修订记录", 1)[0]
+            for command in ("/scheduler", "/free-quota", "/billing", "PlanRouter: Open"):
+                with self.subTest(document=name, command=command):
+                    for line in text.splitlines():
+                        if command in line:
+                            self.assertIn("不提供", line,
+                                          "removed command must only appear as a deprecation note")
+        for name in ("user-guide.md", "agent-integration.md"):
+            text = (self.docs / name).read_text(encoding="utf-8")
+            bad_links = re.findall(r"\]\((?!https?://|#)([^)]+\.md(?:#[^)]*)?)\)", text)
+            self.assertEqual(bad_links, [],
+                             f"{name}: relative Markdown links do not resolve in the console")
+        user_guide = (self.docs / "user-guide.md").read_text(encoding="utf-8")
+        self.assertIn("## 任务 5：套餐、厂家与模型管理", user_guide)
+        self.assertIn("## 任务 7：整机迁移", user_guide)
+        self.assertIn("first_byte_timeout=20", user_guide)
+
+    def test_standalone_manual_local_resources_exist(self):
+        manual_dir = self.root / "facet-manual"
+        page = manual_dir / "facet-manual.html"
+        html = page.read_text(encoding="utf-8")
+        self.assertIn("内容核对至 1.1.7", html)
+        for ref in re.findall(r'(?:src|href)="([^"]+)"', html):
+            if re.match(r"(?:https?:|data:|#|mailto:)", ref):
+                continue
+            path = ref.split("#", 1)[0].split("?", 1)[0]
+            if path:
+                self.assertTrue((page.parent / path).is_file(), f"missing manual asset: {ref}")
 
 
 class MigrationPackageTests(unittest.TestCase):
