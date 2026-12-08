@@ -282,7 +282,7 @@ Docker 部署同理：
 验证命令）见 [docs/upgrade-keys-examples.md](docs/upgrade-keys-examples.md)。
 
 下游 agent 的完整接入指南（端点、模型命名、错误码、SDK 示例）：
-[docs/agent-integration.md](docs/agent-integration.md)（控制台「数据 → 接入文档」页面可直接阅读）。
+[docs/agent-integration.md](docs/agent-integration.md)（控制台右上角「接入文档」可直接阅读；新用户操作步骤见 [用户手册](docs/user-guide.md) 与 [厂家密钥指南](docs/api-key-guide.md)）。
 
 ## 下游 agent 怎么用
 

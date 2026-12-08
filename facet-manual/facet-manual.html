@@ -221,11 +221,12 @@
     <h1>Facet 用户使用手册</h1>
     <p class="subtitle">把各家厂商的 AI 账号汇成一个入口：免费额度、付费订阅一起管。AI 工具只填一个地址、一把密钥，某家额度用完自动换下一家，谁用了多少一目了然。</p>
     <div class="meta-row">
-      <span>适用版本 1.0</span>
-      <span>更新日期 2026-11-15</span>
+      <span>内容核对至 1.1.7</span>
+      <span>更新日期 2026-12-07</span>
       <span>Windows · macOS · Linux · Docker</span>
       <span>无需提前装 Python</span>
     </div>
+    <div class="note"><span class="label">截图说明</span>本版文字已按 1.1.7 的主要行为核对；截图来自较早版本，个别菜单、按钮和余量展示可能与当前控制台不同，请以实际页面和页面内说明为准。最新 Markdown 用户手册可在控制台右上角「用户手册」中查看。</div>
   </header>
 
   <div class="layout">
@@ -388,13 +389,13 @@ tools/linux/install.sh</code></pre>
         <h3>向导 8 步，跟着截图走一遍</h3>
 
         <h4>第 2 步 · 设置管理密码</h4>
-        <p>管理密码（就是管理员密钥）用来验证改配置、换密钥这类敏感操作。点「设置管理密码」，把默认的 <code>admin</code> 换成你自己的；暂时不想设，点「下一步」跳过也行。</p>
+        <p>管理密码（就是管理员密钥）用来验证改配置、换密钥这类敏感操作。首次启动尚未设置管理密钥时，按页面引导设置你自己的密码；如果部署时已经通过环境变量预置，则使用预置值，不存在通用的默认 <code>admin</code> 密码。</p>
         <figure class="shot">
           <img src="./images/02-quickstart2.jpg" alt="新手向导第 2 步：设置管理密码">
           <figcaption>图 4 · 第 2 步「设置管理密码」：页面会显示当前密码状态，点按钮即可设置或更换</figcaption>
         </figure>
 
-        <div class="warn"><span class="label">一定要做</span>默认的 <code>admin</code> 等于家门没锁。只要这台电脑在局域网里有可能被别人访问，就务必在这里换掉它。</div>
+        <div class="warn"><span class="label">一定要做</span>不要使用容易猜测的管理密码。只要这台电脑在局域网里有可能被别人访问，就务必设置强密码，并确保调用密钥也已启用。</div>
 
         <h4>第 3 步 · 想要哪种服务形态？</h4>
         <p>想先不花钱，选<strong>「有免费额度优先」</strong>；已经买了付费的，按你买的形态选「按量付费」「Token Plan 包月」「Coding Plan 包月」或「Agent Plan 包月」——选完之后，下一步只会列出对应形态的厂家。这一步其实就是在回答：你是第 1 章里的哪类用户。</p>
@@ -510,8 +511,17 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
         <p>上面加的是「密钥」，让额度能用起来；而<strong>花了多少钱、什么时候到期</strong>，是另一本账。如果你用的是付费套餐——不管是自己买的还是公司买来报销的——在控制台「套餐订阅」页登记一条就行：套餐名称、价格和币种（CNY / USD / EUR / HKD）、月付还是季付、开始和到期日期，再把它<strong>关联到对应的渠道</strong>。</p>
         <ul class="plain">
           <li><strong>到期有人提醒</strong>：快到期时（默认提前 7 天）控制台首页会亮出提示，不会用到一半才发现断了；</li>
+          <li><strong>余量按真实窗口显示</strong>：套餐表和渠道卡片统一显示剩余百分比，优先取月度窗口；鼠标悬停可看已用 / 总额和重置时间。5 小时、日、周、月窗口是不同周期，不要直接互相比较；</li>
           <li><strong>每月花多少，自动算</strong>：月付、季付、年付会被折算成「每月等效成本」，首页和订阅页都直接给你数；</li>
           <li><strong>报销有依据</strong>：「成员用量」页会把每个订阅的月费，按各成员的用量占比摊到人头——谁用了多少、摊了多少，月底对账直接照着这张表来。</li>
+        </ul>
+
+        <h3>厂家目录、模型审核与模型对比</h3>
+        <ul class="plain">
+          <li><strong>厂家管理</strong>：维护厂家端点、协议、计费模式和模型目录。套餐 Key 要放在对应的 Coding / Agent 模式，不要填到按量模式。</li>
+          <li><strong>新增模型先审核</strong>：维护任务或「拉取模型」发现的新模型会进入建议列表，核对用途、协议和价格后再采纳；翻译、3D、视频、向量等模型不应加入聊天自动候选。</li>
+          <li><strong>多渠道热备不是错误</strong>：同一个模型由多个渠道声明，是为了首选失败或冷却后由下一家接管。只有密钥引用缺失、占位密钥等才属于需要处理的配置问题。</li>
+          <li><strong>模型对比</strong>：用公开能力评分、上下文和覆盖情况辅助选模型；评分不代表你的账号一定可用，也不等于实际速度或价格。</li>
         </ul>
 
         <h3>给家人、同事各发一把密钥</h3>
@@ -540,7 +550,34 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
           <figcaption>图 16 · 「用量报表」页：按天看趋势，也能看出额度主要被哪几家用掉了</figcaption>
         </figure>
 
-        <div class="note"><span class="label">如果想让别的设备也能用</span>默认只有这台电脑自己能访问。想让家里的另一台设备或局域网里的同事连接，需要在启动时监听局域网地址，并<strong>务必先设置好访问密钥</strong>——具体参数见项目 README 的「服务化运行」一节。</div>
+        <h3>想让局域网里的同事也能用</h3>
+        <p>默认只有这台电脑自己能访问。想让家里的另一台设备或局域网里的同事连接，需要把网关的监听地址从「仅本机」改成「局域网」。</p>
+
+        <div class="warn"><span class="label">先说安全</span>监听局域网地址时，HTTP 是明文：同网段的人能看到流量经过的内容。<strong>务必先设置好访问密钥</strong>（控制台「API Keys」页），并给每位同事分发<strong>成员密钥</strong>（每人一把，可单独停用）——不要共享主密钥，更不要在没有密钥的情况下对外暴露。</div>
+
+        <div class="table-wrap">
+          <table>
+            <tr><th>步骤</th><th>操作</th></tr>
+            <tr>
+              <td>① 改监听地址</td>
+              <td>找到配置文件（Facet 装到 <code>%LOCALAPPDATA%\Programs\Facet</code>，配置在其下的 <code>data\router.json</code>），把 <code>"listen"</code> 里的 <code>"host"</code> 从 <code>"127.0.0.1"</code> 改成 <code>"0.0.0.0"</code>，保存。</td>
+            </tr>
+            <tr>
+              <td>② 设置调用密钥</td>
+              <td>打开控制台「API Keys」页，确认主密钥已启用；需要按人分发就在这里新建成员密钥。</td>
+            </tr>
+            <tr>
+              <td>③ 重启网关</td>
+              <td>退出 Facet 再重新启动（或托盘图标右键「重启」），监听地址生效。</td>
+            </tr>
+            <tr>
+              <td>④ 同事接入</td>
+              <td>同事的 AI 工具里填 <code>http://你的电脑IP:8787</code>（IP 用 <code>ipconfig</code> 查看）+ 各自的调用密钥。控制台「接入信息」页有现成的连接示例，改个地址就能复制。</td>
+            </tr>
+          </table>
+        </div>
+
+        <div class="note"><span class="label">更稳妥的做法</span>如果这台机器还跑着别的服务、或网关要长期对外，建议在前面加一层 Nginx 反代并启用 HTTPS（证书可自签或用内网 CA），让同事走 <code>https://</code> 连接——密钥和对话内容全程加密。</div>
       </section>
 
       <!-- ================= 第 5 章 ================= -->
@@ -568,6 +605,14 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
             <tr>
               <td>老是提示「太频繁 / 限流」</td>
               <td>免登录的体验渠道本来就慢（约每分钟 2 次）。按第 4 章加上你自己的额度——免费领的、付费买的都行——就正常了。</td>
+            </tr>
+            <tr>
+              <td>请求日志出现 502 / <code>transient_network</code></td>
+              <td>不一定是断网。展开「尝试时间线」：如果每次都在 20 秒左右失败，通常是上游没有在首字节窗口内完成建连、响应头或第一块输出；大上下文预处理、厂家排队和链路抖动都可能导致。默认首字节等待 20 秒、总超时 120 秒、首字节后的块间空闲超时 60 秒，可在 <code>router.json</code> 的 <code>defaults</code> 中调整。</td>
+            </tr>
+            <tr>
+              <td>某个模型反复 400，其他模型却正常</td>
+              <td>可能是该模型不支持当前聊天 / Agent API。明确的模型不支持错误会按模型冷却（默认 24 小时），不会拖停同渠道的其他文本模型；也可以在渠道模型映射中移除这类非对话模型。</td>
             </tr>
             <tr>
               <td>Claude Code 连不上</td>
@@ -602,8 +647,8 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
 
         <div class="card-grid">
           <div class="card">
-            <div class="card-title">已自动修好</div>
-            <p>上游下架了某个模型、渠道地址变了之类的小事，Facet 直接改好，改之前会先备份配置——万一不对随时能退回来。这类条目你不用管，知道一下就行。</p>
+            <div class="card-title">已自动处理</div>
+            <p>有明确污染的模型标识、可可信确认的下架项等，Facet 会按保护规则处理，改之前先备份配置。普通套餐里的主力旧模型不会因为一次文档或目录没抽到就被自动删除；按量付费渠道保留可信的下架同步。</p>
           </div>
           <div class="card">
             <div class="card-title">给你的建议</div>
@@ -621,7 +666,14 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
         </figure>
 
         <div class="note"><span class="label">多久看一次</span>不用天天看。有空时打开控制台「自维护」翻一眼最近一条即可；真正需要你动手的事，报告里会点名。</div>
-        <div class="note"><span class="label">放心用</span>维护体检自身走的也是免费渠道，<strong>不会消耗你任何一家厂商的额度</strong>。</div>
+        <div class="note"><span class="label">关于试通消耗</span>定时维护以目录、额度和状态检查为主，不会把每轮体检都变成全模型试聊；手动「测试 / 试通」可能产生少量上游调用，是否计费取决于该厂家和模型。</div>
+
+        <h3>备份、诊断包与整机迁移</h3>
+        <ul class="plain">
+          <li><strong>配置备份</strong>：自动维护改写配置前会保留备份，可在「自维护 → 配置备份」查看和恢复。</li>
+          <li><strong>诊断包</strong>：在「请求日志 → 导出诊断包」生成脱敏 JSON，用于反馈故障；发送前仍建议自行检查。</li>
+          <li><strong>整机迁移</strong>：在旧机器「自维护 → 整机迁移」导出 zip，新机器完成首次管理密钥设置后导入。迁移包可能包含明文密钥和用量历史，切勿外发；本机管理密码不会被迁移包覆盖。</li>
+        </ul>
       </section>
 
       <!-- ================= 第 7 章 ================= -->
@@ -671,7 +723,7 @@ set ANTHROPIC_AUTH_TOKEN=你的调用密钥</code></pre>
           </table>
         </div>
 
-        <div class="note"><span class="label">想了解得更多</span>深入配置看项目的 GitHub README；AI 工具的完整接入参数，在控制台「数据 → 接入文档」页里随时可查。手册没覆盖的问题，欢迎到项目 GitHub Issues 提问。</div>
+        <div class="note"><span class="label">想了解得更多</span>深入配置看项目的 GitHub README；AI 工具的完整接入参数，在控制台「模型接入」和右上角「接入文档」里随时可查。手册没覆盖的问题，欢迎到项目 GitHub Issues 提问。</div>
       </section>
 
       </main>

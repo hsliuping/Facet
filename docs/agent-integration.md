@@ -1,139 +1,172 @@
 # Facet · Agent / SDK 接入指南
 
-## 1. 一句话概述
+## 1. 概述
 
-Facet 是一个 OpenAI/Anthropic 兼容的 LLM 网关。所有对外接口均兼容 OpenAI Chat Completions 格式，**只需在请求 `Authorization: Bearer <gateway_key>`** 即可访问。网关内部会根据配置在多个上游厂家（OpenAI、Z.ai、火山引擎、百炼、DeepSeek、Kimi、魔搭、腾讯混元等）之间自动负载均衡、轮换、冷却与回退。
+Facet 是 OpenAI / Anthropic 兼容的模型网关。下游 Agent、SDK 或脚本只需连接 Facet，由网关根据模型名、路由链、渠道状态、套餐余量和计费优先级选择上游，并在失败时按配置切换渠道。
 
-> 本文档主要针对下游 Agent、SDK 或脚本直接调用 Facet 网关；若需要在 Trae IDE 内部使用请参考章节 7。
+> 本文面向直接调用 HTTP API 的 Agent / SDK。Claude Code、Codex、Trae、Cline、OpenCode 等工具的配置模板，请在控制台「模型接入 → 接入配置生成」中复制；新手部署见控制台右上角「用户手册」。
 
-## 2. 认证
+## 2. 认证与连通性
 
-- **网关密钥**：启动 Facet 后，控制台首次访问需携带 `Authorization: Bearer <gateway_key>` 的 Header。
-- 获取方式：`curl -H "Authorization: Bearer <key>" http://127.0.0.1:8787/v1/models` → `200 OK`。
-- 若未配置 `listen.api_key`，网关将**开放匿名访问**（任何人都能调用，生产环境请务必设置密钥）。
-- 本地开发可省略 Header，但在生产环境中务必始终带上。
+- **调用密钥**：在控制台「API Keys」页创建或复制，对应配置中的 `listen.api_key` / 成员密钥。
+- **管理密钥**：用于控制台和管理 API，与调用密钥不是同一把，不能混用。
+- 如果实例启用了调用密钥校验，请求携带：
+
+```http
+Authorization: Bearer <gateway_key>
+```
+
+- 未启用校验时，本机请求可以不带密钥；但监听 `0.0.0.0`、局域网或公网时必须设置密钥，并建议同时启用 HTTPS 或置于可信反向代理之后。
+- 用下面的请求验证地址和密钥（能返回模型列表即通过）：
+
+```bash
+curl -s http://127.0.0.1:8787/v1/models \
+  -H "Authorization: Bearer ${GATEWAY_KEY}"
+```
 
 ## 3. 核心端点
 
 | 方法 | 路径 | 说明 |
 |------|------|------|
-| `GET` | `/v1/models` | **列出所有可用模型**（附协议、上游映射、免费额度），用于首次连通性探测或模型选择。 |
-| `POST` | `/v1/chat/completions` | **主要接口**（OpenAI 兼容），使用 `messages` 格式。<br>> 推荐使用：`model` 填入 **品牌模型名**（如 `facet-auto`、`facet-cheap`、`facet-free`）或具体上游模型名。 |
-| `POST` | `/v1/messages` | 同 `/v1/chat/completions`，兼容 Anthropic `messages` 格式的请求。 |
-| `POST` | `/v1/completions` | 遗留接口，用于 `/v1/completions` 形状的请求（会自动转为 chat 形式）。 |
-| `POST` | `/v1/embeddings` | Embeddings 接口，OpenAI 兼容格式。 |
-| `POST` | `/v1/rerank` | Reranking 接口，OpenAI 兼容。 |
-| `POST` | `/v1/audio/speech`, `/v1/audio/transcriptions`, `/v1/audio/translations` | TTS / STT 接口。 |
-| `POST` | `/v1/responses` | 新一代 OpenAI Responses API（实验性）。 |
-| `GET` | `/health` | 健康检查。返回 `{"status":"ok"}` 或 `{"status":"degraded", "reason":"...}"`。 |
+| `GET` | `/v1/models` | 列出当前可用的模型名及协议等信息。 |
+| `POST` | `/v1/chat/completions` | OpenAI 兼容对话接口，支持 `stream: true`。 |
+| `POST` | `/v1/messages` | Anthropic Messages 兼容接口，供 Claude Code 等工具使用。 |
+| `POST` | `/v1/messages/count_tokens` | 本地启发式 token 估算，不调用上游；响应头为 `X-Token-Estimate: local-heuristic`。 |
+| `POST` | `/v1/completions` | 遗留 Completions 形状，会转换为对话请求。 |
+| `POST` | `/v1/responses` | OpenAI Responses 形状，按上游协议能力转发。 |
+| `POST` | `/v1/embeddings` | 向量接口；模型名使用 `facet-embedding` 或已映射的向量模型。 |
+| `POST` | `/v1/rerank` | 重排序接口。 |
+| `POST` | `/v1/audio/speech` | 语音合成（TTS）。 |
+| `POST` | `/v1/audio/transcriptions` | 语音识别 / 转写。 |
+| `POST` | `/v1/audio/translations` | 语音翻译。 |
+| `GET` | `/health` | 网关与渠道健康检查。 |
 
-## 4. 请求与响应示例
+音频转写和翻译使用 `multipart/form-data`；其余接口通常使用 `application/json`。具体可用能力取决于已配置渠道及其上游协议。
 
-### 4.1 列出模型
+## 4. 模型名与路由
 
-```bash
-curl -s http://127.0.0.1:8787/v1/models \
-  -H "Authorization: Bearer ${GATEWAY_KEY}" | jq '.data[] | {name, protocol, tier, free_quota}'
+### 4.1 内置调度名
+
+| 模型名 | 行为 |
+|---|---|
+| `facet-auto` | 使用 `default` 路由链自动选择，适合通用对话和 Agent。 |
+| `facet-cheap` | 使用 `cheap` 路由链，优先低成本 / 免费能力；具体顺序由控制台路由链决定。 |
+| `facet-free` | 使用 `free` 路由链，只在免费候选中选择；免费额度耗尽时不会悄悄转为付费。 |
+| `facet-agent` | 在 `default` 链基础上使用 Agent 候选排序：优先支持工具调用的模型，再考虑免费、Agent 能力分、稳定性和上下文；不支持对话或工具调用的模型会被过滤。 |
+| `facet-embedding` | 使用 `embedding` 路由，仅用于向量请求。 |
+
+`facet-agent` 不是某一家的具体模型，也不保证每次命中同一上游。需要固定模型、核对费用或复现问题时，请使用具体模型名。
+
+### 4.2 显式模型名
+
+直接填写 `glm-5.4`、`deepseek-v4-pro` 等具体模型名时：
+
+1. 未指定 `X-Route`：在所有启用且协议匹配的渠道中，查找 `models` 映射了该名字的渠道。
+2. 指定 `X-Route: <链名>`：只在该路由链内查找同名映射。
+3. 多个渠道声明同一模型时，这些渠道构成隐式故障转移列表；计费优先级、套餐到期和余量会影响尝试顺序。
+4. 同名渠道全部不可用时是否转入内部调度，由「模型接入 → 模型策略」的 **未知模型回退**（`models.fallback_unknown`）决定：
+   - **关闭（配置缺省值）**：如实返回无可用渠道或模型未映射，不会擅自换成另一个模型；
+   - **开启**：找不到可用显式候选时，回退到 `fallback_route` 指定的内部链。
+
+如果客户端会自行校验响应中的模型名，建议保持回退关闭，并使用明确的 `facet-auto` / `facet-agent` 或具体模型名。
+
+### 4.3 指定路由链
+
+对支持自定义请求头的 SDK，可增加：
+
+```http
+X-Route: default
 ```
 
-### 4.2 主流聊天请求
+`X-Route` 只限制路由链，不是厂家名。响应头 `X-Routed-Via` 会给出实际尝试成功的 `渠道/上游模型`，便于排查。
+
+## 5. 请求示例
+
+### 5.1 OpenAI Chat Completions
 
 ```bash
 curl -s http://127.0.0.1:8787/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "Authorization: Bearer ${GATEWAY_KEY}" \
+  -H "X-Route: default" \
   -d '{
-    "model": "facet-free",
-    "messages": [{"role": "user", "content": "Hello"}],
-    "max_tokens": 1024,
-    "temperature": 0.7
+    "model": "facet-agent",
+    "messages": [{"role": "user", "content": "用一句话解释什么是网关"}],
+    "max_tokens": 256,
+    "stream": false
   }'
 ```
 
-**响应**（OpenAI 兼容）：
+流式请求设置 `"stream": true`，响应为 SSE。网关会把上游事件转换为客户端所用协议，并统计实际 token 用量。
+
+### 5.2 Anthropic Messages
+
+```bash
+curl -s http://127.0.0.1:8787/v1/messages \
+  -H "Content-Type: application/json" \
+  -H "anthropic-version: 2023-06-01" \
+  -H "Authorization: Bearer ${GATEWAY_KEY}" \
+  -H "x-api-key: ${GATEWAY_KEY}" \
+  -d '{
+    "model": "facet-agent",
+    "max_tokens": 256,
+    "messages": [{"role": "user", "content": "只回复 OK"}]
+  }'
+```
+
+Claude Code 的 `ANTHROPIC_BASE_URL` 通常填网关根地址（例如 `http://127.0.0.1:8787`），不要追加 `/v1`；`ANTHROPIC_AUTH_TOKEN` 填 Facet 调用密钥。不同客户端读取的变量可能不同，以控制台生成的配置为准。
+
+### 5.3 响应与错误
+
+成功响应保持对应协议的结构。OpenAI 兼容响应通常包含：
 
 ```json
 {
-  "id": "cmpl-abc123",
-  "object": "chat.completion",
-  "created": 1731620008,
-  "choices": [
-    {"index": 0, "message": {"role": "assistant", "content": "Hi there!"}, "finish_reason": "stop"}
-  ],
-  "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
-}
-```
-
-> **模型名称约定**：
-> - `facet-auto` → 走 `default` 路由（手动配置的链序，当前 priority 40 免费渠道）
-> - `facet-cheap` → 走 `cheap` 路由（性价比渠道，带 `payg` 模式）
-> - `facet-free` → 走 `free` 路由（内置的 `tier=="free"` 渠道，自动轮换免费模型）
-> - 具体上游模型名（如 `qwen-turbo`、`gpt-4o` 等）直接映射至对应厂家的 `models.auto` 字段
-
-## 5. 常用配合指令（在 Trae / IDE 内部）
-
-| 指令 | 说明 |
-|------|------|
-| `/scheduler` | **自动调度**：根据模型特性和当前负载，在所有可用厂家/渠道中挑最合适的一个返回。 |
-| `/route <模型名>` | **手动指定路由**：直接把请求路由至指定的厂家渠道（相当于在配置里写死路由名）。 |
-| `/free-quota` | **查询当前可用免费模型**：返回所有状态为 `usable` / `low_quota` 的 `tier=="free"` 渠道模型列表（Facet 每日自动对齐厂家额度）。 |
-| `/billing` | **查看计费模式**：返回当前渠道的 `mode`（`payg` / `token_plan` / `coding_plan` / `agent_plan`）。 |
-
-## 6. 错误与兜底
-
-| 状态码 | 说明 | 推荐处理 |
-|--------|------|----------|
-| `200` | 正常 | 按照常规流程使用。 |
-| `401` | 未授权 / Key 无效 | 检查 `Authorization` Header 是否带上，或在控制台重置 Key。 |
-| `429` | 单一渠道配额耗尽或冷却中 | **不要直接重试同一渠道**，应交给 `/scheduler` 让网关自动轮到下一个可用渠道。 |
-| `502 / 503` | 上游服务不可达 | 网关会自动 failover 到同一链里的下一个可用渠道。 |
-| `529` | 配额已用尽（厂家侧） | Channel 冷却后自动切换；若全链路不可用，`/scheduler` 会返回 `no available channel`。 |
-
-## 7. 在 Trae / IDE 里使用 Facet
-
-1. **启动**：确保 Facet 网关服务已启动（`docker compose up -d` 或者本地 `facet serve`）。
-2. **快速开始**：
-   - 在 Trae / IDE 调出 Facet 侧边栏（或命令面板：`PlanRouter: Open`）。
-   - 弹出的 **新手向导**（8 步）引导设置管理密码、选择厂家、填入 Key，并自动测试连通性。
-   - 向导完成后，配置写入 `~/.facet/router.json`，此后可直接在聊天中使用 `/scheduler`、`/route` 等指令。
-3. **修改配置**：如需修改，可通过右上角「快速开始」重新打开向导，或直接编辑 `~/.facet/router.json`。
-
-## 8. 附：完整 HTTP 规范（供 SDK 实现）
-
-```
-POST /v1/chat/completions
-Headers:
-  Authorization: Bearer <gateway_key>      (推荐始终带上)
-  Content-Type: application/json
-Body (JSON):
-{
-  "model": "facet-free",   // 或具体模型名、facet-auto/facet-cheap
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": "Say hello"}
-  ],
-  "max_tokens": 1024,
-  "temperature": 0.7,
-  "stream": false    // 或 true，返回 data: 格式的 SSE 流
-}
-
-Response 200:
-{
   "id": "chatcmpl-...",
   "object": "chat.completion",
-  "created": 1234567890,
   "choices": [
-    {
-      "index": 0,
-      "message": {"role": "assistant", "content": "Hello!"},
-      "finish_reason": "stop"
-    }
+    {"index": 0, "message": {"role": "assistant", "content": "..."}, "finish_reason": "stop"}
   ],
   "usage": {"prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20}
 }
-
-Error Response:
-{
-  "error": {"message": "Invalid API key", "type": "invalid_request_error", "param": null, "code": "invalid_api_key"}
-}
 ```
+
+失败时重点查看：
+
+- HTTP 状态码与错误消息；
+- 响应中的 `failures`（各渠道状态、原因和冷却时间）；
+- 控制台「请求日志 → 尝试时间线」；
+- 响应头 `X-Routed-Via` 和 `X-Failover-Count`。
+
+## 6. 错误处理建议
+
+| 状态 / 现象 | 含义 | 处理建议 |
+|---|---|---|
+| `401` | 调用密钥缺失、无效或被停用 | 检查 `Authorization` / `x-api-key`，确认使用的是 API Keys 页的调用密钥。 |
+| `400` | 请求格式、参数或模型映射有问题 | 先修正请求；若是模型不支持当前 API，查看请求时间线中的具体渠道错误。 |
+| `429` | 上游限流、套餐窗口耗尽或渠道冷却 | 网关会切换其他可用候选；客户端不要立即并发重试同一模型。 |
+| `502` | 上游错误、连接异常或首字节等待超时 | 展开尝试时间线，区分连接失败和首字节超时；不要只按“网关宕机”处理。 |
+| `503` | 本次没有可完成请求的候选 | 查看 `failures`、渠道冷却、免费额度和路由链；恢复后再试。 |
+
+默认情况下，流式请求的首字节等待为 20 秒，总超时为 120 秒，首字节后的块间空闲超时为 60 秒。可在 `router.json` 的 `defaults.first_byte_timeout`、`defaults.timeout`、`defaults.stream_idle_timeout` 中调整。
+
+## 7. 在 Claude Code / IDE 中使用
+
+Facet 不依赖特定 IDE 插件，也不提供 `/scheduler`、`/route`、`/free-quota`、`/billing` 等聊天斜杠命令。请使用工具自身的模型选择或环境变量：
+
+1. 启动 Facet，并在「API Keys」页取得调用密钥。
+2. 打开「模型接入」，选择 Claude Code、Codex、Trae、Cline 或 OpenCode。
+3. 复制生成的 Base URL、鉴权配置和模型名；需要时把模型改为 `facet-auto`、`facet-agent`、`facet-free` 或具体模型。
+4. 修改工具配置后重新启动该工具，或使用它自己的 `/model` 命令刷新模型选择。
+
+控制台「免费模型」「套餐订阅」「运行状态」页用于查看额度、窗口重置和冷却原因，不需要在聊天中输入查询命令。
+
+## 8. 配置文件位置
+
+配置文件位置取决于安装方式：
+
+- Docker：通常是挂载到容器 `/data/router.json` 的宿主目录文件（本仓库为 `data/router.json`）；
+- Windows / macOS / Linux 安装包：使用安装程序或服务指定的数据目录，可从托盘菜单 / 服务配置打开；
+- 源码运行：由 `facet serve --config <path>` 或默认数据目录决定。
+
+修改后既可以在控制台保存并热加载，也可以重启服务使手工配置生效。不要把包含明文密钥的配置、诊断包或迁移包提交到 Git 或发给不可信第三方。
