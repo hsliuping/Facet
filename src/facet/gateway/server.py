@@ -638,10 +638,15 @@ def _aggregate_chat_stream(raw: bytes, wire: str) -> bytes:
             content = delta.get("content")
             if isinstance(content, str) and content:
                 message["content"] = message.get("content", "") + content
-            for key in ("role", "reasoning_content"):
-                value = delta.get(key)
-                if isinstance(value, str) and value and not message.get(key):
-                    message[key] = value
+            role = delta.get("role")
+            if isinstance(role, str) and role and not message.get("role"):
+                message["role"] = role
+            reasoning = delta.get("reasoning_content")
+            if isinstance(reasoning, str) and reasoning:
+                # 与 content 一样按分片拼接：只保留首片会让非流式 thinking
+                # 块只剩开头几个字（_response_to_anthropic 负责回传）。
+                message["reasoning_content"] = (
+                    message.get("reasoning_content", "") + reasoning)
             for tool in delta.get("tool_calls") or []:
                 if not isinstance(tool, dict):
                     continue

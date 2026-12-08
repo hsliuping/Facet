@@ -52,6 +52,12 @@ def effort_from_anthropic(body: dict) -> str | None:
     return str(effort).strip().lower()
 
 
+# 跨协议回传思考内容时的占位签名：签名只在上游 Anthropic 服务端校验，
+# Claude Code 等客户端不校验；OpenAI 系渠道（GLM/DeepSeek 等）没有签名，
+# 但 thinking 块必须带非空 signature 才能被客户端接受。
+THINKING_PLACEHOLDER_SIGNATURE = "facet-placeholder"
+
+
 def _text_of(content) -> str:
     if isinstance(content, str):
         return content
@@ -265,6 +271,11 @@ def _to_openai(body: dict) -> dict:
                 if not isinstance(block, dict):
                     continue
                 kind = block.get("type")
+                # Claude Code 会把上一轮的 thinking / redacted_thinking 块
+                # 原样回放；OpenAI 系上游没有这两种块，必须剥离（未知类型
+                # 本来也会被忽略，这里显式声明契约并防止未来误透传）。
+                if kind in ("thinking", "redacted_thinking"):
+                    continue
                 if kind == "text":
                     texts.append(str(block.get("text") or ""))
                 elif kind == "tool_use":
@@ -400,6 +411,12 @@ def _response_to_anthropic(data: dict) -> dict:
     choice = (data.get("choices") or [{}])[0]
     message = choice.get("message") or {}
     blocks: list[dict] = []
+    reasoning = message.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning:
+        # thinking 块必须排在 text/tool_use 之前；signature 为占位串，
+        # 客户端不校验，真实 Anthropic 服务端校验与本网关无关。
+        blocks.append({"type": "thinking", "thinking": reasoning,
+                       "signature": THINKING_PLACEHOLDER_SIGNATURE})
     text = message.get("content")
     if isinstance(text, str) and text:
         blocks.append({"type": "text", "text": text})
@@ -614,9 +631,30 @@ class _OpenAIToAnthropicStream(_SSEConverter):
     def _close_block(self) -> bytes:
         if self.open_block is None:
             return b""
-        _, index, *_ = self.open_block
+        kind, index, *_ = self.open_block
         self.open_block = None
-        return _event_line("content_block_stop", {"index": index})
+        out: list[bytes] = []
+        if kind == "thinking":
+            # 结束思考块前补一次签名增量：Anthropic 协议要求 thinking 块
+            # 以 signature_delta 收尾；占位签名客户端不校验。
+            out.append(_event_line("content_block_delta", {
+                "index": index,
+                "delta": {"type": "signature_delta",
+                          "signature": THINKING_PLACEHOLDER_SIGNATURE},
+            }))
+        out.append(_event_line("content_block_stop", {"index": index}))
+        return b"".join(out)
+
+    def _start_thinking(self) -> bytes:
+        out = [self._close_block()]
+        index = self.block_index
+        self.block_index += 1
+        self.open_block = ("thinking", index)
+        out.append(_event_line("content_block_start", {
+            "index": index,
+            "content_block": {"type": "thinking", "thinking": ""},
+        }))
+        return b"".join(out)
 
     def _start_tool(self, entry: dict) -> bytes:
         out = [self._close_block()]
@@ -658,6 +696,17 @@ class _OpenAIToAnthropicStream(_SSEConverter):
         out = [self._ensure_started()]
         choice = (event.get("choices") or [{}])[0]
         delta = choice.get("delta") or {}
+        reasoning = delta.get("reasoning_content")
+        if reasoning:
+            # GLM/DeepSeek 等先吐 reasoning_content 再吐 content；首个
+            # 分片开 thinking 块，后续只发 thinking_delta。
+            if self.open_block is None or self.open_block[0] != "thinking":
+                out.append(self._start_thinking())
+            out.append(_event_line("content_block_delta", {
+                "index": self.open_block[1],
+                "delta": {"type": "thinking_delta",
+                          "thinking": str(reasoning)},
+            }))
         text = delta.get("content")
         if text:
             if self.open_block is None or self.open_block[0] != "text":

@@ -17,7 +17,7 @@ from facet.gateway.convert import (
     effort_from_anthropic, inject_system, stream_converter,
 )
 from facet.gateway.core import ANTHROPIC, OPENAI, load_config
-from facet.gateway.server import App
+from facet.gateway.server import App, _aggregate_chat_stream
 
 BASE = {
     "listen": {"host": "127.0.0.1", "port": 8787},
@@ -307,6 +307,52 @@ class ResponseConversionTests(unittest.TestCase):
                  "usage": {}}, OPENAI, ANTHROPIC)
             self.assertEqual(out["stop_reason"], stop)
 
+    def test_reasoning_content_becomes_leading_thinking_block(self):
+        data = {
+            "id": "c1", "model": "glm-5.4",
+            "choices": [{"message": {
+                "role": "assistant", "reasoning_content": "先分析一下",
+                "content": "结论",
+                "tool_calls": [{"id": "call_1", "type": "function",
+                                "function": {"name": "f", "arguments": "{}"}}]},
+                "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 8, "completion_tokens": 3},
+        }
+        out = convert_response(data, OPENAI, ANTHROPIC)
+        types = [b["type"] for b in out["content"]]
+        self.assertEqual(types, ["thinking", "text", "tool_use"])
+        thinking = out["content"][0]
+        self.assertEqual(thinking["thinking"], "先分析一下")
+        self.assertTrue(thinking["signature"])
+
+    def test_missing_reasoning_content_keeps_old_shape(self):
+        out = convert_response(
+            {"choices": [{"message": {"content": "x"}, "finish_reason": "stop"}],
+             "usage": {}}, OPENAI, ANTHROPIC)
+        self.assertEqual([b["type"] for b in out["content"]], ["text"])
+
+    def test_anthropic_thinking_blocks_are_stripped_on_replay(self):
+        body = {
+            "model": "glm-5.4",
+            "messages": [{"role": "assistant", "content": [
+                {"type": "thinking", "thinking": "上一轮推理", "signature": "sig"},
+                {"type": "redacted_thinking", "data": "abc"},
+                {"type": "text", "text": "我来调用工具"},
+                {"type": "tool_use", "id": "toolu_1", "name": "f",
+                 "input": {"a": 1}},
+            ]}, {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "toolu_1",
+                 "content": "ok"}]}],
+        }
+        out = convert_request(body, ANTHROPIC, OPENAI)
+        assistant = out["messages"][0]
+        self.assertEqual(assistant["role"], "assistant")
+        self.assertEqual(assistant["content"], "我来调用工具")
+        self.assertEqual(assistant["tool_calls"][0]["id"], "toolu_1")
+        serialized = json.dumps(out, ensure_ascii=False)
+        self.assertNotIn("thinking", serialized)
+        self.assertNotIn("redacted", serialized)
+
 
 class InjectSystemTests(unittest.TestCase):
     def test_empty_prompt_is_a_noop(self):
@@ -495,6 +541,73 @@ class StreamConverterTests(unittest.TestCase):
         delta = next(d for d in datas if d.get("type") == "message_delta")
         self.assertEqual(delta["delta"]["stop_reason"], "tool_use")
         self.assertEqual(delta["usage"], {"input_tokens": 8, "output_tokens": 3})
+
+    def test_openai_reasoning_streams_as_thinking_block(self):
+        upstream = (
+            'data: {"choices":[{"delta":{"reasoning_content":"先"}}]}\n\n'
+            'data: {"choices":[{"delta":{"reasoning_content":"分析"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"结论"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        converter = stream_converter(OPENAI, ANTHROPIC)
+        out = converter.feed(upstream) + converter.finish()
+        datas = [json.loads(line[6:]) for line in out.split(b"\n")
+                 if line.startswith(b"data: ")]
+        blocks = [d for d in datas if d.get("type") == "content_block_start"]
+        self.assertEqual([b["content_block"]["type"] for b in blocks],
+                         ["thinking", "text"])
+        self.assertEqual(blocks[0]["index"], 0)
+        self.assertEqual(blocks[1]["index"], 1)
+        kinds = [d["delta"]["type"] for d in datas
+                 if d.get("type") == "content_block_delta"]
+        self.assertEqual(kinds, ["thinking_delta", "thinking_delta",
+                                 "signature_delta", "text_delta"])
+        reasoning = "".join(d["delta"].get("thinking") or "" for d in datas
+                            if d.get("type") == "content_block_delta"
+                            and d["delta"].get("type") == "thinking_delta")
+        self.assertEqual(reasoning, "先分析")
+        signature = next(d["delta"]["signature"] for d in datas
+                         if d.get("type") == "content_block_delta"
+                         and d["delta"]["type"] == "signature_delta")
+        self.assertTrue(signature)
+        stops = [d["index"] for d in datas
+                 if d.get("type") == "content_block_stop"]
+        self.assertEqual(stops, [0, 1])
+
+    def test_aggregate_stream_concatenates_reasoning_content(self):
+        raw = (
+            'data: {"choices":[{"delta":{"reasoning_content":"先"}}]}\n\n'
+            'data: {"choices":[{"delta":{"reasoning_content":"分析"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"结论"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        data = json.loads(_aggregate_chat_stream(raw, "glm-5.4"))
+        message = data["choices"][0]["message"]
+        self.assertEqual(message["reasoning_content"], "先分析")
+        self.assertEqual(message["content"], "结论")
+        out = convert_response(data, OPENAI, ANTHROPIC)
+        self.assertEqual(out["content"][0]["type"], "thinking")
+        self.assertEqual(out["content"][0]["thinking"], "先分析")
+
+    def test_reasoning_then_tool_call_orders_thinking_first(self):
+        upstream = (
+            'data: {"choices":[{"delta":{"reasoning_content":"该调用工具"}}]}\n\n'
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+            '"function":{"name":"f","arguments":"{}"}}]}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        converter = stream_converter(OPENAI, ANTHROPIC)
+        out = converter.feed(upstream) + converter.finish()
+        datas = [json.loads(line[6:]) for line in out.split(b"\n")
+                 if line.startswith(b"data: ")]
+        blocks = [d["content_block"]["type"] for d in datas
+                  if d.get("type") == "content_block_start"]
+        self.assertEqual(blocks, ["thinking", "tool_use"])
+        stop = next(d for d in datas if d.get("type") == "message_delta")
+        self.assertEqual(stop["delta"]["stop_reason"], "tool_use")
 
     def test_finish_is_idempotent_and_flushes_partial_line(self):
         converter = stream_converter(ANTHROPIC, OPENAI)
