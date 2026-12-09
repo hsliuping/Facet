@@ -663,10 +663,11 @@ def _aggregate_chat_stream(raw: bytes, wire: str) -> bytes:
                     slot_tool["function"]["name"] += str(fn["name"])
                 if fn.get("arguments"):
                     slot_tool["function"]["arguments"] += str(fn["arguments"])
-        if choice.get("finish_reason"):
-            choices.setdefault(
-                int(choice.get("index") or 0), {"message": {}, "finish_reason": None}
-            )["finish_reason"] = str(choice["finish_reason"])
+            # finish_reason 必须在循环内捕获：在循环外引用 choice 只会拿到
+            # 最后一个事件的最后一个 choice，且首个事件不含 choices 时直接
+            # NameError（keepalive/纯 usage 行）。
+            if choice.get("finish_reason"):
+                slot["finish_reason"] = str(choice["finish_reason"])
         if isinstance(event.get("usage"), dict):
             usage = event["usage"]
     if not choices and raw:
@@ -1719,7 +1720,9 @@ class App:
         self.audit = RequestLog(audit_file) if audit_file else None
         # Member keys for small-team attribution; absent file -> no members,
         # and the gateway behaves exactly as before.
-        self.keys = KeyStore(keys_file) if keys_file else None
+        self.keys = (KeyStore(keys_file, on_error=lambda kind, exc:
+                              self._note_write_failure(kind, exc))
+                     if keys_file else None)
         # Sliding-window timestamps for per-member rpm caps (see
         # _member_limited). Daily/monthly quotas read the usage recorder
         # instead, so they survive restarts without extra bookkeeping.
@@ -2054,11 +2057,16 @@ class App:
                  self.plan_entries.items() if entry.get("snapshot")}
         try:
             tmp = path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(
-                {"at": self.vendor_quota_at, "channels": self.vendor_quota,
-                 "budget": self.free_budget, "synced": self.vendor_synced,
-                 "plans": plans},
-                ensure_ascii=False, indent=1), encoding="utf-8")
+            # fsync before the rename so a power loss cannot leave an empty
+            # vendor_quota.json behind (silently resetting quota display).
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(
+                    {"at": self.vendor_quota_at, "channels": self.vendor_quota,
+                     "budget": self.free_budget, "synced": self.vendor_synced,
+                     "plans": plans},
+                    ensure_ascii=False, indent=1))
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, path)
         except OSError as exc:
             # Quota display must never break the sweep, but a full disk must
@@ -4516,7 +4524,14 @@ class App:
         if protocol == ANTHROPIC:
             return "".join(b.get("text") or "" for b in data.get("content") or []
                            if isinstance(b, dict))
-        return data["choices"][0]["message"]["content"]
+        # 安全取值：内容过滤/空 completion 回 200 但无 choices 或空
+        # message 时不能抛 KeyError/IndexError——调用方把它当"渠道死了"，
+        # 而健康渠道只是回了个空回复（标"空回复（无法判定）"而非 dead）。
+        choices = data.get("choices") or []
+        if not choices or not isinstance(choices[0], dict):
+            return ""
+        message = choices[0].get("message") or {}
+        return str(message.get("content") or "")
 
     def _probe_channel(self, channel) -> bool:
         """One cheap liveness probe for the background HealthProber.
@@ -6818,7 +6833,12 @@ class App:
         try:
             resp = open_with_proxy(req, channel.timeout, channel.proxy)
         except HTTPError as exc:
-            raw_resp = exc.read()
+            try:
+                raw_resp = exc.read()
+            except OSError:
+                # 上游在读完 body 前断连：保住 HTTP 状态码/Retry-After 的错误
+                # 分类，别让读取失败把 429/5xx 降级成通用网络错误。
+                raw_resp = b""
             quota, seconds, reason = parse_cooldown(
                 exc.code, exc.headers, raw_resp,
                 channel.cooldown_minutes, self.config.defaults.max_cooldown_hours, now,
@@ -7123,7 +7143,12 @@ class App:
         try:
             resp = open_with_proxy(req, channel.timeout, channel.proxy)
         except HTTPError as exc:
-            raw_resp = exc.read()
+            try:
+                raw_resp = exc.read()
+            except OSError:
+                # 上游在读完 body 前断连：保住 HTTP 状态码/Retry-After 的错误
+                # 分类，别让读取失败把 429/5xx 降级成通用网络错误。
+                raw_resp = b""
             quota, seconds, reason = parse_cooldown(
                 exc.code, exc.headers, raw_resp,
                 channel.cooldown_minutes, self.config.defaults.max_cooldown_hours, now,
@@ -7452,7 +7477,12 @@ class App:
         try:
             resp = open_with_proxy(req, channel.timeout, channel.proxy)
         except HTTPError as exc:
-            raw_resp = exc.read()
+            try:
+                raw_resp = exc.read()
+            except OSError:
+                # 上游在读完 body 前断连：保住 HTTP 状态码/Retry-After 的错误
+                # 分类，别让读取失败把 429/5xx 降级成通用网络错误。
+                raw_resp = b""
             quota, seconds, reason = parse_cooldown(
                 exc.code, exc.headers, raw_resp,
                 channel.cooldown_minutes, self.config.defaults.max_cooldown_hours, now,
@@ -7830,7 +7860,12 @@ class App:
         try:
             resp = open_with_proxy(req, channel.timeout, channel.proxy)
         except HTTPError as exc:
-            raw_resp = exc.read()
+            try:
+                raw_resp = exc.read()
+            except OSError:
+                # 上游在读完 body 前断连：保住 HTTP 状态码/Retry-After 的错误
+                # 分类，别让读取失败把 429/5xx 降级成通用网络错误。
+                raw_resp = b""
             quota, seconds, reason = parse_cooldown(
                 exc.code, exc.headers, raw_resp,
                 channel.cooldown_minutes, self.config.defaults.max_cooldown_hours, now,
@@ -8688,16 +8723,38 @@ class App:
             stream_cached += add_cached
             if not stopped:
                 tail = b""
-                if converter is not None:
-                    tail = converter.finish()
-                if adapter is not None:
-                    tail = adapter.feed(tail) + adapter.finish()
-                if tail:
-                    try:
-                        h.wfile.write(tail)
-                        h.wfile.flush()
-                    except (BrokenPipeError, ConnectionResetError):
-                        pass
+                try:
+                    if converter is not None:
+                        tail = converter.finish()
+                    if adapter is not None:
+                        tail = adapter.feed(tail) + adapter.finish()
+                except Exception as exc:
+                    # 尾部转换失败（畸形事件等）：SSE 头已发出，无法再 failover。
+                    # 记 relay_error 审计并向客户端发一个明确的"流提前结束"
+                    # 事件，而不是让异常穿透到已发头的连接上。
+                    detail = str(exc)[:300]
+                    with self.store.lock:
+                        self.store.states[channel.name].last_error = detail
+                    if delivery is not None:
+                        delivery["relay_error"] = detail
+                    if h is not None:
+                        try:
+                            h.wfile.write(_stream_error_event(
+                                protocol, isinstance(adapter, ResponsesAdapter),
+                                f"upstream stream tail conversion failed on channel "
+                                f"{channel.name} ({detail}); "
+                                f"the response above may be truncated"))
+                            h.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
+                        h.close_connection = True
+                else:
+                    if tail:
+                        try:
+                            h.wfile.write(tail)
+                            h.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError):
+                            pass
             with self.store.lock:
                 self.store.states[channel.name].mark_success(stream_tokens, time.time(), wire)
             self.store.record_score(channel.name, wire, 1)

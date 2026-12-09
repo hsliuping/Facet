@@ -41,6 +41,19 @@ class UsageRecorder:
                     return document
             except (OSError, ValueError):
                 pass
+            # A damaged primary is a data-loss incident, not a fresh start:
+            # fall back to the last good .bak copy and surface it via the
+            # error callback instead of silently zeroing the ledger.
+            try:
+                document = json.loads(
+                    self.path.with_name(self.path.name + ".bak").read_text(encoding="utf-8"))
+                if isinstance(document, dict) and isinstance(document.get("days"), dict):
+                    if self._on_error:
+                        self._on_error("usage_corrupt",
+                                       ValueError("usage.json damaged; restored .bak"))
+                    return document
+            except (OSError, ValueError):
+                pass
         return {"days": {}}
 
     def _backfill_totals(self) -> None:
@@ -173,26 +186,40 @@ class UsageRecorder:
                 self.dirty = True
 
     def flush(self) -> None:
+        error = None
         with self.lock:
             if not self.dirty:
                 return
             payload = json.dumps(self.data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-            self.dirty = False
-        tmp = self.path.with_name(self.path.name + ".tmp")
-        try:
-            tmp.write_text(payload, encoding="utf-8")
-            os.replace(tmp, self.path)
-        except OSError as exc:
-            # Keep the in-memory data marked dirty so the next tick retries,
-            # and let the caller raise a runtime alert instead of losing it
-            # without a trace.
-            with self.lock:
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            try:
+                # fsync the tmp file before the rename: without it a power
+                # loss right after os.replace can leave an empty usage.json.
+                # The whole write stays under the lock so a concurrent
+                # record() can never land between "cleared dirty" and the
+                # durable rename (that window used to drop increments).
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(payload)
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                if self.path.is_file():
+                    # Rotate the previous good copy to .bak so _read can
+                    # fall back on it when the new file turns out damaged.
+                    try:
+                        os.replace(self.path, self.path.with_name(self.path.name + ".bak"))
+                    except OSError:
+                        pass  # rotation must not block the fresh write
+                os.replace(tmp, self.path)
+                self.dirty = False
+            except OSError as exc:
+                # Keep the in-memory data marked dirty so the next tick
+                # retries; surface the failure instead of losing it silently.
                 self.dirty = True
-            if self._on_error:
-                self._on_error("usage", exc)
-        else:
-            if self._on_ok:
-                self._on_ok("usage")
+                error = exc
+        if error is not None and self._on_error:
+            self._on_error("usage", error)
+        elif error is None and self._on_ok:
+            self._on_ok("usage")
 
     def model_usage(self, channel: str, model: str, period: str = "total",
                     on: date | None = None) -> dict:

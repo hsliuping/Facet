@@ -1707,14 +1707,17 @@ class StateStore:
     def session_channel(self, session_id: str | None, now: float) -> str | None:
         if not session_id:
             return None
-        bound = self.sessions.get(session_id)
-        if not bound:
-            return None
-        name, expires = bound
-        if expires < now:
-            self.sessions.pop(session_id, None)
-            return None
-        return name
+        # sessions 与其它状态同属一把锁：读绑定必须持锁，否则并发 bind
+        # 写回时这里读到过期视图（Rlock 与 pick() 的持锁重入兼容）。
+        with self.lock:
+            bound = self.sessions.get(session_id)
+            if not bound:
+                return None
+            name, expires = bound
+            if expires < now:
+                self.sessions.pop(session_id, None)
+                return None
+            return name
 
     def bind_session(self, session_id: str | None, name: str, now: float) -> None:
         # sticky_minutes <= 0 表示关闭会话粘滞：不建绑定，每个请求都参与
@@ -1722,12 +1725,14 @@ class StateStore:
         # 过期不续期：只在「没有绑定」或「换了渠道」时重置计时，活跃长会话
         # 也不得永久钉死一个渠道。
         minutes = self.config.defaults.sticky_minutes
-        if minutes <= 0:
+        if minutes <= 0 or not session_id:
             return
-        bound = self.sessions.get(session_id)
-        if bound and bound[0] == name:
-            return
-        self.sessions[session_id] = (name, now + minutes * 60)
+        # 持锁写回：调用点在锁外，慢请求的晚到回调不应覆盖快请求的绑定。
+        with self.lock:
+            bound = self.sessions.get(session_id)
+            if bound and bound[0] == name:
+                return
+            self.sessions[session_id] = (name, now + minutes * 60)
 
     def _rotate_tier(self, protocol: str, route: Route, ordered: list[str]) -> list[str]:
         """Round-robin the starting point among a route's top-priority tier.

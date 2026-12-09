@@ -1296,9 +1296,12 @@ def save_maintenance_pool(app) -> None:
         return  # no config dir (tests): keep the pool in memory only
     try:
         tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(
-            json.dumps(app.maintenance_pool, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8")
+        # fsync before the rename so a power loss cannot leave an empty
+        # maintenance_pool.json behind (silently resetting the probe pool).
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(app.maintenance_pool, ensure_ascii=False, indent=2) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, path)
     except OSError as exc:
         # A failed pool write must never break maintenance, but a full disk

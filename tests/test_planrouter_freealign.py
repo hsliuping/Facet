@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -214,6 +215,40 @@ class RunVendorCmdTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             freealign.run_vendor_cmd(
                 [sys.executable, "-c", "raise SystemExit(3)"], timeout=30)
+
+    def test_timeout_kills_the_whole_process_tree(self):
+        # 超时只杀直接子进程会把 vendor CLI 的孙进程（node/python）留在
+        # 机器上继续烧额度；必须整树回收。
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        marker = Path(tmp) / "grandchild.pid"
+        script = (
+            "import subprocess, sys, time\n"
+            "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+            f"open(r'{marker}', 'w').write(str(p.pid))\n"
+            "print('spawned', flush=True)\n"
+            "time.sleep(120)\n"
+        )
+        with self.assertRaises(RuntimeError):
+            freealign.run_vendor_cmd([sys.executable, "-c", script], timeout=3)
+        pid = int(marker.read_text().strip())
+
+        def alive(value: int) -> bool:
+            if os.name == "nt":
+                out = subprocess.run(
+                    ["tasklist", "/FI", f"PID eq {value}"],
+                    capture_output=True, text=True, timeout=10).stdout
+                return "No tasks" not in out
+            try:
+                os.kill(value, 0)
+            except OSError:
+                return False
+            return True
+
+        deadline = time.time() + 10
+        while alive(pid) and time.time() < deadline:
+            time.sleep(0.25)
+        self.assertFalse(alive(pid), "grandchild must die with the timed-out tree")
 
 
 class SweepTests(unittest.TestCase):

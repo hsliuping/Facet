@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError
 
-from facet.gateway.core import (OPENAI, FREE_CHANNEL_MACRO, StateStore,
+from facet.gateway.core import (OPENAI, ANTHROPIC, FREE_CHANNEL_MACRO, StateStore,
                              body_has_vision, channel_takes_images,
                              load_config, open_with_proxy, parse_cooldown,
                              parse_config, vision_wire, wire_model)
@@ -381,6 +381,29 @@ class RoutingTests(unittest.TestCase):
         self.store.bind_session("s", "plan-a", self.now + 1200)
         self.assertEqual(self.store.session_channel("s", self.now + 2999), "plan-a")
         self.assertIsNone(self.store.session_channel("s", self.now + 3001))
+
+    def test_sticky_binding_survives_concurrent_writers(self):
+        # bind_session 在 server 侧于 store.lock 之外被调用：并发同会话的
+        # 晚到回调必须整体替换绑定（持锁），不得撕裂 dict 或抛异常。
+        errors = []
+
+        def worker(name):
+            try:
+                for i in range(100):
+                    self.store.bind_session("race", name, self.now + i)
+                    self.store.session_channel("race", self.now + i)
+            except Exception as exc:  # pragma: no cover - 竞态冒烟
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(n,))
+                   for n in ("plan-a", "plan-b", "free")]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(errors, [])
+        self.assertIn(self.store.session_channel("race", self.now),
+                      {"plan-a", "plan-b", "free"})
 
     def test_internal_auto_skips_non_chat_default_and_cools_siblings(self):
         data = json.loads(json.dumps(BASE))
@@ -1121,6 +1144,22 @@ class KeyTests(unittest.TestCase):
         self.assertEqual(reloaded.match(record["key"]), "alice")
         self.assertEqual(len(reloaded.list()), 2)
 
+    def test_corrupt_keys_file_alerts_and_keeps_evidence(self):
+        # 损坏的 keys.json 绝不能当成"没有成员"：旧实现下一次写操作会把
+        # 文件整体覆盖、全员 Key 无声消失。现在：启动告警 + 损坏原文先
+        # 落 .bak 存证，再写新文件。
+        self.keys_file.write_text("{damaged", encoding="utf-8")
+        errors = []
+        store = KeyStore(self.keys_file,
+                         on_error=lambda kind, exc: errors.append((kind, str(exc))))
+        self.assertEqual(store.records, [])
+        self.assertTrue(errors and errors[0][0] == "keys_corrupt")
+        store.create("alice")
+        bak = self.tmp / "keys.json.bak"
+        self.assertEqual(bak.read_text(encoding="utf-8"), "{damaged")
+        revived = KeyStore(self.keys_file)
+        self.assertEqual([r["name"] for r in revived.list()], ["alice"])
+
     def test_master_only_when_no_members(self):
         app = self.app()
         self.assertEqual(app.keys.records, [])
@@ -1509,6 +1548,33 @@ class StreamCancelTests(unittest.TestCase):
         self.assertEqual(resp.closed, 1)
         rec.assert_called_once()
         self.assertEqual(rec.call_args[0], ("plan-a", True, 7))
+
+    def test_tail_conversion_failure_sends_error_event_not_crash(self):
+        # SSE 头已发出后 converter.finish() 抛异常：无法 failover，但必须
+        # 以明确的截断事件收尾并写入 relay_error 审计，而不是让异常穿透
+        # 到已发头的连接上、产出半截协议错乱的流。
+        class _EvilConverter:
+            def feed(self, chunk):
+                return b""
+
+            def finish(self):
+                raise RuntimeError("tail boom")
+
+        resp = _StreamResp([SSE_DELTA, SSE_USAGE_7])
+        h = _DropHandler(fail_after=99)
+        delivery = {}
+        with mock.patch("facet.gateway.server.stream_converter",
+                         return_value=_EvilConverter()):
+            with mock.patch.object(self.app, "record_usage") as rec:
+                result = self.app._relay(h, resp, ANTHROPIC, self.channel,
+                                         "wire-a", 0, False, True,
+                                         delivery=delivery)
+        self.assertIsNone(result)
+        self.assertIn("tail boom", delivery.get("relay_error", ""))
+        self.assertTrue(h.close_connection)          # 客户端看到 EOF
+        self.assertTrue(h.sent)                      # 截断提示真的写出去了
+        self.assertIn(b"truncated", h.sent[-1])
+        rec.assert_called_once()                     # 已转发的 tokens 照常记账
 
 
 class RuntimeAlertConditionTests(unittest.TestCase):

@@ -52,9 +52,13 @@ def normalize_limits(raw) -> dict[str, int]:
 
 
 class KeyStore:
-    def __init__(self, path):
+    def __init__(self, path, on_error=None):
         self.path = Path(path)
         self.lock = threading.Lock()
+        # Set when the on-disk file was damaged: a later write must back the
+        # damaged file up instead of clobbering the only recoverable copy.
+        self._corrupt = False
+        self._on_error = on_error
         self.records: list[dict] = self._read()
 
     def _read(self) -> list[dict]:
@@ -66,12 +70,30 @@ class KeyStore:
                             if isinstance(r, dict) and isinstance(r.get("key"), str)]
             except (OSError, ValueError):
                 pass
+            # A damaged keys.json must never be treated as "no members":
+            # the next write would overwrite the file with only the new
+            # record and silently destroy every other member's key.
+            self._corrupt = True
+            if self._on_error:
+                self._on_error("keys_corrupt",
+                               ValueError("keys.json damaged; refusing to start empty"))
         return []
 
     def _write(self) -> None:
+        if self._corrupt and self.path.is_file():
+            # Preserve the damaged file as evidence before the fresh write
+            # replaces it; without this the old keys are unrecoverable.
+            try:
+                os.replace(self.path, self.path.with_name(self.path.name + ".bak"))
+            except OSError as exc:
+                if self._on_error:
+                    self._on_error("keys_backup", exc)
         payload = json.dumps({"keys": self.records}, ensure_ascii=False, indent=2) + "\n"
         tmp = self.path.with_name(self.path.name + ".tmp")
-        tmp.write_text(payload, encoding="utf-8")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
         os.replace(tmp, self.path)
 
     def create(self, name: str, limits=None) -> dict:

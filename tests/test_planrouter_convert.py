@@ -591,6 +591,34 @@ class StreamConverterTests(unittest.TestCase):
         self.assertEqual(out["content"][0]["type"], "thinking")
         self.assertEqual(out["content"][0]["thinking"], "先分析")
 
+    def test_aggregate_stream_tolerates_choiceless_events(self):
+        # 首事件不带 choices（SSE keepalive / 纯 usage 行）：旧代码在循环外
+        # 引用 choice 直接 NameError，整个聚合请求 502。
+        raw = (
+            'data: {"usage":{"prompt_tokens":1,"total_tokens":1}}\n\n'
+            'data: {"choices":[{"delta":{"content":"hi"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        data = json.loads(_aggregate_chat_stream(raw, "glm-5.4"))
+        self.assertEqual(data["choices"][0]["message"]["content"], "hi")
+        self.assertEqual(data["choices"][0]["finish_reason"], "stop")
+
+    def test_aggregate_stream_keeps_finish_reason_per_choice(self):
+        # 多 choice：finish_reason 在循环内按 choice 归位，不再只认
+        # 「最后一个事件的最后一个 choice」。
+        raw = (
+            'data: {"choices":[{"index":0,"delta":{"content":"a"}},'
+            '{"index":1,"delta":{"content":"b"}}]}\n\n'
+            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"},'
+            '{"index":1,"delta":{},"finish_reason":"length"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        data = json.loads(_aggregate_chat_stream(raw, "glm-5.4"))
+        by_index = {choice["index"]: choice for choice in data["choices"]}
+        self.assertEqual(by_index[0]["finish_reason"], "stop")
+        self.assertEqual(by_index[1]["finish_reason"], "length")
+
     def test_reasoning_then_tool_call_orders_thinking_first(self):
         upstream = (
             'data: {"choices":[{"delta":{"reasoning_content":"该调用工具"}}]}\n\n'

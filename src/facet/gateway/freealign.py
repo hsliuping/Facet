@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 from datetime import date, datetime
 
@@ -102,6 +103,29 @@ def free_models_from_rows(rows, today: str | None = None,
     return out
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the vendor command *and* everything it spawned.
+
+    `subprocess.run(timeout=...)` only kills the direct child: a Windows
+    `.cmd/.bat` wrapper leaves the vendor's real node/python process behind,
+    still burning quota; POSIX shells that background children do the same.
+    """
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/PID", str(proc.pid), "/T", "/F"],
+                capture_output=True, timeout=10)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def run_vendor_cmd(cmd: list[str], timeout: float = CMD_TIMEOUT,
                    extra_env: dict[str, str] | None = None) -> str:
     """Run a vendor quota CLI and return its stdout; raises RuntimeError.
@@ -112,17 +136,27 @@ def run_vendor_cmd(cmd: list[str], timeout: float = CMD_TIMEOUT,
     """
     env = {**os.environ, **extra_env} if extra_env else None
     try:
-        proc = subprocess.run(
-            _resolve_cmd(cmd), capture_output=True, timeout=timeout,
-            encoding="utf-8", errors="replace", env=env)
+        proc = subprocess.Popen(
+            _resolve_cmd(cmd), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            stdin=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace", env=env,
+            start_new_session=(os.name != "nt"),
+            creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0)
     except FileNotFoundError as exc:
         raise RuntimeError(f"命令不存在（{exc.filename}），请先安装厂家 CLI") from None
+    try:
+        stdout, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except Exception:
+            pass
         raise RuntimeError(f"命令超时（>{int(timeout)}s）") from None
     if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout or "").strip()[:200]
+        detail = (stdout or "").strip()[:200]
         raise RuntimeError(f"命令退出码 {proc.returncode}：{detail}")
-    return proc.stdout
+    return stdout or ""
 
 
 def align_mapping(channel, models: list[str]) -> dict[str, str]:
