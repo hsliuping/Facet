@@ -235,10 +235,13 @@ class RunVendorCmdTests(unittest.TestCase):
 
         def alive(value: int) -> bool:
             if os.name == "nt":
+                # tasklist 无匹配时输出本地化文案（英文"No tasks"/中文"没有运行的任务…"），
+                # 与其匹配文案不如看输出里是否还带该 PID 本身
                 out = subprocess.run(
-                    ["tasklist", "/FI", f"PID eq {value}"],
-                    capture_output=True, text=True, timeout=10).stdout
-                return "No tasks" not in out
+                    ["tasklist", "/FI", f"PID eq {value}", "/NH"],
+                    capture_output=True, timeout=10).stdout.decode(
+                        "utf-8", errors="replace")
+                return str(value) in out
             try:
                 os.kill(value, 0)
             except OSError:
