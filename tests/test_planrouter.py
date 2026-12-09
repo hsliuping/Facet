@@ -126,6 +126,39 @@ class CooldownTests(unittest.TestCase):
         self.assertEqual(seconds, 86400.0)
         self.assertEqual(reason, "model_api_unsupported")
 
+    def test_context_length_exceeded_400_stays_transient(self):
+        # "exceeded" also appears in plain request errors; it must not freeze
+        # a healthy channel for hours (weak marker, verdict unchanged).
+        body = (b'{"error":{"message":"This model\'s maximum context length '
+                b'is 8192 tokens, context length exceeded"}}')
+        quota, seconds, reason = parse_cooldown(400, {}, body, 300, 168)
+        self.assertFalse(quota)
+        self.assertEqual(seconds, 30.0)
+        self.assertEqual(reason, "transient_http_400")
+
+    def test_403_billing_address_is_not_quota(self):
+        quota, seconds, reason = parse_cooldown(
+            403, {}, b'{"error":"billing address is invalid"}', 300, 168)
+        self.assertFalse(quota)
+        self.assertEqual(seconds, 30.0)
+        self.assertEqual(reason, "transient_http_403")
+
+    def test_403_quota_word_is_quota(self):
+        quota, seconds, reason = parse_cooldown(
+            403, {}, b'{"error":"insufficient_quota: out of credits"}', 300, 168)
+        self.assertTrue(quota)
+        self.assertEqual(seconds, 18000.0)
+        self.assertEqual(reason, "quota")
+
+    def test_weak_marker_only_labels_429_reason(self):
+        quota, seconds, reason = parse_cooldown(
+            429, {"Retry-After": "60"}, b'{"error":"upstream overloaded"}',
+            300, 168, now=1000,
+        )
+        self.assertTrue(quota)
+        self.assertEqual(seconds, 60.0)
+        self.assertEqual(reason, "overloaded")
+
     def test_unrelated_invalid_parameter_400_stays_transient(self):
         quota, seconds, reason = parse_cooldown(
             400, {}, b'{"error":{"message":"invalid parameter `messages`"}}',

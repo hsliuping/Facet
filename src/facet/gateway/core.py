@@ -285,13 +285,24 @@ DEFAULT_BRANDED_MODELS = {
 }
 INTERNAL_MODEL_PREFIXES = ("auto:", "facet:")
 
-# Substrings that mean "this channel is out of quota", not "the request is bad".
+# Substrings that mean "this channel is out of quota", not "the request is
+# bad". Deliberately precise: any error status carrying one of these is
+# treated as quota exhaustion and cools the channel for hours. Vague words
+# that also appear in plain request errors ("context length exceeded",
+# "billing address invalid", "model capacity reached") live in
+# WEAK_QUOTA_MARKERS below — putting them here meant one oversized prompt
+# could freeze a healthy channel for hours.
+# ("insufficient_quota" is redundant: "quota" already covers it.)
 QUOTA_MARKERS = (
     "quota", "rate_limit", "rate limit", "usage limit", "usage_limit",
-    "insufficient_quota", "too many requests", "credit balance", "billing",
-    "overloaded", "capacity", "exceeded", "额度", "已用完", "限流", "冷却",
-    "余额不足", "超出",
+    "too many requests", "credit balance",
+    "额度", "已用完", "限流", "冷却", "余额不足",
 )
+
+# Vague words that frequently show up in *request* errors. They never turn a
+# 400/403/5xx into a quota verdict; they only decorate the reason label on
+# statuses that are quota-like anyway (429/529).
+WEAK_QUOTA_MARKERS = ("exceeded", "capacity", "overloaded", "billing", "超出")
 
 # Daily-quota exhaustion phrasings in 429 bodies that carry no Retry-After or
 # *-reset header (OpenRouter "free-models-per-day", ModelScope daily caps, ...).
@@ -386,6 +397,7 @@ def parse_cooldown(
     text = body.decode("utf-8", "replace")[:4000] if isinstance(body, bytes) else str(body)[:4000]
     low = text.lower()
     marker = next((m for m in QUOTA_MARKERS if m in low), "")
+    weak_marker = next((m for m in WEAK_QUOTA_MARKERS if m in low), "")
 
     if status < 400:
         return False, 0.0, ""
@@ -431,7 +443,7 @@ def parse_cooldown(
 
     seconds = max(resets) if resets else default_minutes * 60.0
     seconds = min(max(seconds, 1.0), max_hours * 3600.0)
-    return True, seconds, marker or f"http_{status}"
+    return True, seconds, marker or weak_marker or f"http_{status}"
 
 
 @dataclass(frozen=True)

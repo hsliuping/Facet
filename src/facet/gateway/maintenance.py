@@ -35,7 +35,7 @@ from . import providers as providers_mod
 from . import benchmarks as benchmarks_mod
 from . import subscriptions as subs
 from .mode_meta import free_kind_of
-from .core import AUTO_MODEL, QUOTA_MARKERS, open_with_proxy
+from .core import AUTO_MODEL, QUOTA_MARKERS, WEAK_QUOTA_MARKERS, open_with_proxy
 from .probe import is_chat_model, is_free_model, probe_channel
 
 JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
@@ -262,7 +262,8 @@ def analyze(config, catalogs: dict, states: dict,
         has_rate = any((channel.rate.rpm, channel.rate.rpd,
                         channel.rate.tpm, channel.rate.tpd))
         if (state.get("cooling") and reason
-                and any(m in reason for m in QUOTA_MARKERS) and not has_rate):
+                and any(m in reason for m in QUOTA_MARKERS + WEAK_QUOTA_MARKERS)
+                and not has_rate):
             suggestions.append({
                 "kind": "set_rate", "channel": channel.name,
                 "message": f"渠道因额度冷却（{state.get('reason')}）且未设置本地限流，"

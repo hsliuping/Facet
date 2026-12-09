@@ -178,6 +178,52 @@ class PersistenceLockTests(unittest.TestCase):
             data = json.loads(path.read_text(encoding="utf-8"))
             self.assertIn("channels", data)
 
+    def test_flush_rotates_previous_snapshot_to_bak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            bak = Path(tmp) / "state.json.bak"
+            store = LockStore()
+            p = persistence_mod.StatePersistence(
+                path, lambda: store, interval=60.0)
+            p.flush()  # first write: no previous copy to rotate yet
+            self.assertTrue(path.is_file())
+            self.assertFalse(bak.exists())
+            store.states["a"].total_requests = 7
+            p.flush()  # fingerprint changed: previous file moves to .bak
+            self.assertTrue(bak.is_file())
+            first = json.loads(bak.read_text(encoding="utf-8"))
+            self.assertEqual(first["channels"]["a"]["total_requests"], 0)
+
+    def test_restore_falls_back_to_backup_when_primary_corrupt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            errors = []
+            store = LockStore()
+            p = persistence_mod.StatePersistence(
+                path, lambda: store, interval=60.0,
+                on_error=lambda kind, exc: errors.append((kind, exc)))
+            p.flush()
+            store.states["a"].total_requests = 7
+            p.flush()  # .bak now holds the previous good snapshot (0)
+            path.write_text("{corrupt", encoding="utf-8")
+            p.restore_from_disk()
+            self.assertTrue(any(e[0] == "state_restore" for e in errors))
+            # State came back from .bak instead of silently resetting.
+            self.assertEqual(store.states["a"].total_requests, 0)
+
+    def test_restore_corrupt_without_backup_alerts_and_keeps_blank(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            errors = []
+            store = LockStore()
+            p = persistence_mod.StatePersistence(
+                path, lambda: store, interval=60.0,
+                on_error=lambda kind, exc: errors.append((kind, exc)))
+            path.write_text("not json", encoding="utf-8")
+            p.restore_from_disk()
+            self.assertEqual([e[0] for e in errors], ["state_restore"])
+            self.assertEqual(store.states["a"].total_requests, 0)
+
 
 class FreeAlignFailureTests(unittest.TestCase):
     def _app(self, raw=None):

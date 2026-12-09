@@ -163,6 +163,19 @@ class StatePersistence:
         self._on_ok = on_ok
         self._thread = threading.Thread(target=self._loop, daemon=True, name="planrouter-state")
 
+    @property
+    def _bak_path(self) -> Path:
+        return self.path.with_name(self.path.name + ".bak")
+
+    @staticmethod
+    def _read_snapshot(path: Path) -> dict:
+        """Parse a snapshot file; raises FileNotFoundError/OSError on I/O
+        problems and ValueError/TypeError on damaged content."""
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError("state snapshot is not a JSON object")
+        return data
+
     def start(self) -> None:
         self._thread.start()
 
@@ -177,15 +190,36 @@ class StatePersistence:
             self.flush()
 
     def restore_from_disk(self) -> None:
-        if not self.path.is_file():
-            return
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = self._read_snapshot(self.path)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError) as exc:
+            # A damaged primary (crash mid-write, disk fault) used to mean a
+            # silent blank slate: frozen channels re-armed and quota state
+            # vanished on restart. Fall back to the rotated .bak copy and
+            # surface the damage instead of swallowing it. A *missing*
+            # primary still resets state — deleting the file remains the
+            # admin's "start fresh" gesture.
+            if self._on_error:
+                self._on_error("state_restore", exc)
+            try:
+                data = self._read_snapshot(self._bak_path)
+            except FileNotFoundError:
+                return
+            except (OSError, ValueError, TypeError) as exc:
+                if self._on_error:
+                    self._on_error("state_restore_backup", exc)
+                return
+        try:
             restore(self._get_store(), data)
             snap = capture(self._get_store())
             self._last = json.dumps(self._fingerprint(snap), sort_keys=True)
-        except (OSError, ValueError, TypeError):
-            return
+        except (OSError, ValueError, TypeError) as exc:
+            # Parseable but unusable payload (e.g. wrong types inside
+            # catalogs): alert instead of silently dropping the snapshot.
+            if self._on_error:
+                self._on_error("state_restore", exc)
 
     def flush(self) -> None:
         with self._lock:
@@ -203,8 +237,17 @@ class StatePersistence:
                 return
             tmp = self.path.with_name(self.path.name + ".tmp")
             try:
-                tmp.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n",
-                               encoding="utf-8")
+                with open(tmp, "w", encoding="utf-8") as fh:
+                    fh.write(json.dumps(snapshot, ensure_ascii=False, indent=2) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                if self.path.is_file():
+                    # Keep the previous good copy for restore_from_disk to
+                    # fall back on when the new file turns out damaged.
+                    try:
+                        os.replace(self.path, self._bak_path)
+                    except OSError:
+                        pass  # rotation must not block the fresh write
                 os.replace(tmp, self.path)
                 self._last = compare
             except OSError as exc:

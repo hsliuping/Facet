@@ -47,7 +47,7 @@ from .convert import (EFFORT_TO_OPENAI, convert_request, convert_response,
 from .core import (
     ANTHROPIC, AUTO_MODEL, FREE_RESERVE_DEFAULT_TOKENS,
     FREE_RESERVE_TOKENS, OPENAI,
-    QUOTA_MARKERS, Config,
+    QUOTA_MARKERS, WEAK_QUOTA_MARKERS, Config,
     StateStore, channel_ref,
     apply_upstream_headers,
     body_has_vision, channel_takes_images, dispatch_wire_model,
@@ -1474,7 +1474,7 @@ class HealthProber:
         """True when the cooldown ends by its window, not by recovery."""
         return (reason in ("daily_quota_reset", "http_404_not_found")
                 or "_exhausted" in reason
-                or any(m in reason for m in QUOTA_MARKERS))
+                or any(m in reason for m in QUOTA_MARKERS + WEAK_QUOTA_MARKERS))
 
     def _targets(self, now: float) -> list:
         """Enabled channels whose short, non-quota cooldown is worth one probe."""
