@@ -65,7 +65,7 @@ jobs:
       - name: install deps
         run: |
           python -m pip install --upgrade pip
-          python -m pip install jsonschema cryptography
+          python -m pip install "jsonschema>=4,<5" "cryptography>=43,<46"
       - name: validate ledger
         run: python tools/ledger/validate.py
       - name: render and sign artifacts
@@ -74,7 +74,7 @@ jobs:
         run: python tools/ledger/publish.py --out render
       - name: build wheel
         run: |
-          python -m pip install build
+          python -m pip install "build>=1.2,<2"
           python -m build --wheel --outdir dist
       - name: fetch installer artifact
         uses: actions/download-artifact@v4
@@ -125,7 +125,7 @@ jobs:
             echo "PYPI_API_TOKEN 未配置，跳过 PyPI 上传"
             exit 0
           fi
-          python -m pip install twine
+          python -m pip install "twine>=6,<8"
           python -m twine upload \
             --non-interactive \
             --disable-progress-bar \

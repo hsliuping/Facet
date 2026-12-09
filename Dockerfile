@@ -26,7 +26,7 @@ COPY . .
 # src/facet/data/ is generated (bundled table snapshot) and gitignored; generate
 # it before building the wheel, otherwise `pip wheel .` fails on a clean checkout.
 RUN python tools/build_package.py --skip-build \
-    && (python -c "import setuptools" || python -m pip install "setuptools>=77") \
+    && (python -c "import setuptools" || python -m pip install "setuptools>=77,<85") \
     && python -m pip wheel --no-build-isolation --no-deps --wheel-dir /wheels .
 
 # Install the DSH CLI once, then copy only its runtime pieces into the final
@@ -75,7 +75,9 @@ COPY docker/smoke_test.py /opt/facet/gateway/smoke_test.py
 COPY docker/dsh-profile/ /opt/facet/gateway/dsh-profile/
 
 COPY --from=dsh /usr/local/bin/node /usr/local/bin/node
-COPY --from=dsh /usr/lib/x86_64-linux-gnu/libstdc++.so.6* /usr/lib/x86_64-linux-gnu/
+# libstdc++ 的 triplet 子目录随目标架构变化（x86_64/aarch64-linux-gnu），
+# 通配拷到 /usr/lib/（ld.so 的回退搜索路径覆盖该目录）。
+COPY --from=dsh /usr/lib/*/libstdc++.so.6* /usr/lib/
 COPY --from=dsh /usr/local/lib/node_modules/@deepseek-ai /usr/local/lib/node_modules/@deepseek-ai
 # The console resolves the npm shim to its package entry, so the link has to
 # land on lib/bin.js rather than a wrapper script.

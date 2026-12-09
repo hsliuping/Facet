@@ -30,7 +30,7 @@ jobs:
         # 收不到，CI 绿灯只覆盖 37/48 个测试文件；pytest 下这些文件在无
         # playwright 的 CI 环境经 conftest 的 importorskip 自动跳过，缺口可见。
         run: |
-          python -m pip install pytest
+          python -m pip install "pytest>=8,<9"
           python -m pytest -q -p no:cacheprovider
       - name: registry table contract
         run: python tools/validate_registry.py
@@ -44,7 +44,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: install jsonschema
-        run: python -m pip install jsonschema
+        run: python -m pip install "jsonschema>=4,<5"
       - name: validator self-test
         # 用真实 schema 构造正例与负例，先证明校验器本身拦得住
         # （缺来源 / 编号重复 / 日期格式错 / 引用不存在的厂家 / 未知字段）。
