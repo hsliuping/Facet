@@ -19,6 +19,8 @@ import json
 import urllib.error
 import urllib.request
 
+from .quota import sane_reset_ts
+
 REPORT_URL = ("https://open.bigmodel.cn/api/biz/account/"
               "query-customer-account-report")
 
@@ -157,9 +159,9 @@ def fetch_coding_plan(api_key: str, timeout: float = 30.0,
             entry["quota"] = quota
             entry["used"] = used
             entry["percent"] = round(min(100.0, used * 100.0 / quota), 2) if quota else 0.0
-        reset_ms = _num(w.get("resetTime"))
-        if reset_ms is not None:
-            entry["reset_ts"] = int(reset_ms / 1000)
+        reset_ts = sane_reset_ts(w.get("resetTime"))
+        if reset_ts is not None:
+            entry["reset_ts"] = reset_ts
         windows.append(entry)
     
     # Credits summary

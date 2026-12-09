@@ -123,6 +123,17 @@ class BailianTokenPlanTests(unittest.TestCase):
         self.assertIn("token-plan", run.calls[0])
         self.assertIn("json", run.calls[0])
 
+    def test_garbage_reset_time_is_dropped(self):
+        # 毫秒误标成秒的荒谬重置点（≈5 万年后）会被 sane_reset_ts 丢弃，
+        # 窗口只保留百分比，冷却回退默认值而不是被反复重新武装。
+        run = fake_run(stdout=json.dumps({
+            "per1MonthPercentage": 0.5,
+            "per1MonthResetTime": 99999999999999999,
+            "hasQuotaData": True}))
+        plan = bailian_quota.fetch_token_plan(_run=run)
+        self.assertEqual([w["level"] for w in plan["windows"]], ["monthly"])
+        self.assertNotIn("reset_ts", plan["windows"][0])
+
     def test_not_logged_in_passes_message_and_hint(self):
         run = fake_run(stdout=json.dumps({"error": {
             "code": 3, "message": "Console session is not logged in or has expired.",

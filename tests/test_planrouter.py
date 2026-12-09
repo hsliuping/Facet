@@ -775,6 +775,16 @@ class PlanWindowCooldownTests(unittest.TestCase):
         self.assertEqual(reason, "quota")
         self.assertAlmostEqual(seconds, 18000.0, delta=5)
 
+    def test_garbage_reset_timestamp_ignored(self):
+        # 超出窗口上限（45 天）的重置点是上游单位错乱（毫秒当秒），不据此冷却。
+        status, reason, seconds = self.bind({
+            "kind": "agent",
+            "windows": [{"level": "monthly", "quota": 100, "used": 100,
+                         "reset_ts": self.now + 100 * 24 * 3600}],
+        })
+        self.assertEqual(reason, "quota")
+        self.assertAlmostEqual(seconds, 18000.0, delta=5)
+
 
 class VisionRoutingTests(unittest.TestCase):
     """Image-bearing requests only reach channels that can take them."""

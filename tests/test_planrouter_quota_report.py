@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
 
 from facet.gateway.core import load_config, parse_config
 from facet.gateway.quota import (parse_quota, quota_exhaustion_wait, quota_ratio,
-                              quota_view)
+                              quota_view, sane_reset_ts)
 from facet.gateway.report import build_member_costs, build_report
 from facet.gateway.server import App, Handler
 from facet.gateway import subscriptions as subs
@@ -60,6 +60,42 @@ class QuotaUnitTests(unittest.TestCase):
         self.assertGreater(quota["reset_at"], 1000.0)
         self.assertTrue(quota_view(quota, 1000.0)["exhausted"])
         self.assertEqual(quota_exhaustion_wait(quota, 1000.0, 18000, 7200), 7200.0)
+
+    def test_epoch_reset_values_are_absolute_not_relative(self):
+        # GitHub 等直接给 epoch 秒；上游把毫秒误标成秒时降回秒。
+        epoch = parse_quota({"x-ratelimit-remaining-requests": "0",
+                             "x-ratelimit-reset": "1790000000"}, now=1000.0)
+        self.assertEqual(epoch["reset_at"], 1790000000.0)
+        ms = parse_quota({"x-ratelimit-remaining-requests": "0",
+                          "x-ratelimit-reset": "1790000000000"}, now=1000.0)
+        self.assertEqual(ms["reset_at"], 1790000000.0)
+
+    def test_absurd_reset_values_are_dropped(self):
+        # 上游单位错乱的荒谬值（毫秒当秒 ≈ 5 万年后）必须整体丢弃：
+        # 否则冷却被每次响应重新武装，渠道变成永久下线。
+        garbage = parse_quota({"x-ratelimit-remaining-requests": "0",
+                               "x-ratelimit-reset": "99999999999999999"},
+                              now=1000.0)
+        self.assertIsNone(garbage["reset_at"])
+        self.assertEqual(quota_exhaustion_wait(garbage, 1000.0, 18000, 7200),
+                         300.0)
+        far = parse_quota({"x-ratelimit-remaining-requests": "0",
+                           "x-ratelimit-reset-requests": "9999-12-31T00:00:00Z"},
+                          now=1000.0)
+        self.assertIsNone(far["reset_at"])
+
+    def test_relative_reset_is_capped_to_window_scale(self):
+        quota = parse_quota({"x-ratelimit-remaining-requests": "0",
+                             "x-ratelimit-reset-requests": "999999h"},
+                            now=1000.0)
+        self.assertEqual(quota["reset_at"], 1000.0 + 45 * 24 * 3600)
+
+    def test_sane_reset_ts_validates_vendor_epochs(self):
+        self.assertEqual(sane_reset_ts(1790000000000), 1790000000)
+        self.assertEqual(sane_reset_ts(1790000000), 1790000000)
+        self.assertIsNone(sane_reset_ts(99999999999999999))
+        self.assertIsNone(sane_reset_ts(-1))
+        self.assertIsNone(sane_reset_ts("not-a-number"))
 
     def test_missing_headers_and_stale_window(self):
         self.assertIsNone(parse_quota({}, now=1000.0))

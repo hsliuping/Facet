@@ -609,6 +609,59 @@ class StreamConverterTests(unittest.TestCase):
         stop = next(d for d in datas if d.get("type") == "message_delta")
         self.assertEqual(stop["delta"]["stop_reason"], "tool_use")
 
+    def test_late_reasoning_after_content_is_dropped(self):
+        # 正文块开过之后才迟到的 reasoning 增量不能新开 thinking 块：
+        # Anthropic 契约要求 thinking 位于所有 text/tool_use 块之前。
+        upstream = (
+            'data: {"choices":[{"delta":{"reasoning_content":"先想"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"正文"}}]}\n\n'
+            'data: {"choices":[{"delta":{"reasoning_content":"迟到的思考"}}]}\n\n'
+            'data: {"choices":[{"delta":{"content":"更多正文"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        converter = stream_converter(OPENAI, ANTHROPIC)
+        out = converter.feed(upstream) + converter.finish()
+        datas = [json.loads(line[6:]) for line in out.split(b"\n")
+                 if line.startswith(b"data: ")]
+        blocks = [d["content_block"]["type"] for d in datas
+                  if d.get("type") == "content_block_start"]
+        self.assertEqual(blocks, ["thinking", "text"])
+        reasoning = "".join(d["delta"].get("thinking") or "" for d in datas
+                            if d.get("type") == "content_block_delta"
+                            and d["delta"].get("type") == "thinking_delta")
+        self.assertEqual(reasoning, "先想")
+        texts = "".join(d["delta"].get("text") or "" for d in datas
+                        if d.get("type") == "content_block_delta"
+                        and d["delta"].get("type") == "text_delta")
+        self.assertEqual(texts, "正文更多正文")
+
+    def test_late_reasoning_after_tool_call_is_dropped(self):
+        # 工具输入流中途不得被 thinking 块截断。
+        upstream = (
+            'data: {"choices":[{"delta":{"reasoning_content":"先想"}}]}\n\n'
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1",'
+            '"function":{"name":"f","arguments":"{\\"a\\":1}"}}]}}]}\n\n'
+            'data: {"choices":[{"delta":{"reasoning_content":"迟到的思考"}}]}\n\n'
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n'
+            "data: [DONE]\n\n"
+        ).encode()
+        converter = stream_converter(OPENAI, ANTHROPIC)
+        out = converter.feed(upstream) + converter.finish()
+        datas = [json.loads(line[6:]) for line in out.split(b"\n")
+                 if line.startswith(b"data: ")]
+        blocks = [d["content_block"]["type"] for d in datas
+                  if d.get("type") == "content_block_start"]
+        self.assertEqual(blocks, ["thinking", "tool_use"])
+        partials = "".join(d["delta"].get("partial_json") or "" for d in datas
+                           if d.get("type") == "content_block_delta"
+                           and d["delta"].get("type") == "input_json_delta")
+        self.assertEqual(json.loads(partials), {"a": 1})
+        reasoning = "".join(d["delta"].get("thinking") or "" for d in datas
+                            if d.get("type") == "content_block_delta"
+                            and d["delta"].get("type") == "thinking_delta")
+        self.assertEqual(reasoning, "先想")
+
     def test_finish_is_idempotent_and_flushes_partial_line(self):
         converter = stream_converter(ANTHROPIC, OPENAI)
         out = converter.feed(b'data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"},'

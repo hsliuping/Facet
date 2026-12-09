@@ -827,6 +827,39 @@ class FreeQuotaUsageTests(unittest.TestCase):
         # Unknown model / channel never counts.
         self.assertEqual(self.usage.model_usage("火山免费", "nope")["tokens"], 0)
 
+    def test_lifetime_totals_survive_pruning(self):
+        # 免费预算的 spent0 基线依赖 total 的单调性：保留期裁剪删掉旧日桶
+        # 后，lifetime 累计（totals）不能跟着回退，否则预算被重置成满额。
+        old = date.today() - timedelta(days=200)
+        self.record(old, 600)
+        self.record(date.today(), 100)
+        self.assertEqual(self.usage.model_usage("火山免费", WIRE)["tokens"], 700)
+        self.usage.flush()
+        reloaded = UsageRecorder(self.path)
+        self.assertEqual(reloaded.model_usage("火山免费", WIRE)["tokens"], 700)
+        # 月窗随裁剪只剩当月，total 依旧完整。
+        self.assertEqual(
+            reloaded.model_usage("火山免费", WIRE, "month",
+                                 on=date.today())["tokens"], 100)
+
+    def test_legacy_file_backfills_totals_once(self):
+        document = {"days": {str(date.today() - timedelta(days=10)): {
+            "火山免费": {"requests": 2, "success": 2, "failed": 0,
+                       "tokens": 500,
+                       "models": {WIRE: {"requests": 2, "success": 2,
+                                         "failed": 0, "tokens": 500,
+                                         "last_used": 0.0}}}}}}
+        self.path.write_text(json.dumps(document), encoding="utf-8")
+        reloaded = UsageRecorder(self.path)
+        self.assertEqual(reloaded.model_usage("火山免费", WIRE)["tokens"], 500)
+        reloaded.record("火山免费", True, tokens=50, model=WIRE,
+                        on=date.today())
+        self.assertEqual(reloaded.model_usage("火山免费", WIRE)["tokens"], 550)
+        # 已有 totals 的文件再次加载不得重复回填。
+        reloaded.flush()
+        again = UsageRecorder(self.path)
+        self.assertEqual(again.model_usage("火山免费", WIRE)["tokens"], 550)
+
 
 class FreeQuotaRoutingTests(unittest.TestCase):
     def setUp(self):

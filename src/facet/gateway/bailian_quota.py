@@ -46,6 +46,7 @@ import uuid
 from datetime import datetime, timezone
 
 from .freealign import _resolve_cmd
+from .quota import sane_reset_ts
 
 BSS_ENDPOINT = "https://business.aliyuncs.com"
 BSS_ACTION = "QueryAccountBalance"
@@ -216,9 +217,9 @@ def fetch_token_plan(timeout: float = TOKEN_PLAN_TIMEOUT,
         level = WINDOW_LEVELS.get((count, unit), f"{count}{unit.lower()}")
         pct = min(100.0, max(0.0, float(value) * 100.0))
         entry = {"level": level, "percent": round(pct, 2)}
-        reset_ms = _num(data.get(f"per{count}{unit}ResetTime"))
-        if reset_ms is not None:
-            entry["reset_ts"] = int(reset_ms / 1000)
+        reset_ts = sane_reset_ts(data.get(f"per{count}{unit}ResetTime"))
+        if reset_ts is not None:
+            entry["reset_ts"] = reset_ts
         windows.append(entry)
     windows.sort(key=lambda w: (LEVEL_ORDER.index(w["level"])
                                 if w["level"] in LEVEL_ORDER else len(LEVEL_ORDER)))

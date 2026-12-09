@@ -464,6 +464,18 @@ class ZhipuAutoRenewTests(unittest.TestCase):
             "k", _urlopen=lambda req, timeout=None: resp)
         self.assertIs(result["auto_renew"], True)
 
+    def test_garbage_reset_time_is_dropped(self):
+        resp = _FakeResp({"code": 200, "success": True, "data": {
+            "planType": "Lite", "status": "Running",
+            "windows": [{"level": "daily", "quota": 500, "used": 120,
+                         "resetTime": 99999999999999999},
+                        {"level": "weekly", "quota": 2500, "used": 800,
+                         "resetTime": 1794435200000}]}})
+        result = zhipu_quota.fetch_coding_plan(
+            "k", _urlopen=lambda req, timeout=None: resp)
+        self.assertNotIn("reset_ts", result["windows"][0])
+        self.assertEqual(result["windows"][1]["reset_ts"], 1794435200)
+
 
 class SourceAssertionsTests(unittest.TestCase):
     """Mechanical fixes verified against the shipped source files."""

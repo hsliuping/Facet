@@ -29,6 +29,7 @@ class UsageRecorder:
         self._last_prune_day = date.today().isoformat()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="planrouter-usage")
+        self._backfill_totals()
         if self.retention_days:
             self._prune(date.today())
 
@@ -41,6 +42,30 @@ class UsageRecorder:
             except (OSError, ValueError):
                 pass
         return {"days": {}}
+
+    def _backfill_totals(self) -> None:
+        """Seed lifetime (channel, model) totals from day buckets on legacy files.
+
+        The free-budget baseline (spent0) needs a *monotonic* all-time counter:
+        retention pruning deletes old day buckets, so a total computed by
+        summing days regresses and the vendor-seeded budget silently resets to
+        full. `totals` is recorded on every request and never pruned; a file
+        written before it existed gets one backfill pass (guarded by the key's
+        presence so later loads never double-count), then pruning can trim days
+        freely.
+        """
+        if "totals" in self.data:
+            return
+        totals = self.data.setdefault("totals", {})
+        for bucket in (self.data.get("days") or {}).values():
+            for channel, entry in bucket.items():
+                for model, row in (entry.get("models") or {}).items():
+                    if not isinstance(row, dict):
+                        continue
+                    target = totals.setdefault(channel, {}).setdefault(
+                        model, {key: 0 for key in COUNTERS})
+                    for key in COUNTERS:
+                        target[key] += int(row.get(key) or 0)
 
     def start(self) -> None:
         self._thread.start()
@@ -75,6 +100,17 @@ class UsageRecorder:
             bucket = self.data["days"].setdefault(day, {})
             entry = bucket.setdefault(channel, {key: 0 for key in COUNTERS})
             self._tally(entry, success, tokens, model, input_tokens, cached_tokens)
+            if model:
+                # Lifetime cumulative, never pruned: the free-budget spent0
+                # baseline subtracts this counter's growth since the last
+                # vendor sweep, so it must not regress when retention prunes
+                # old day buckets.
+                lifetime = (self.data.setdefault("totals", {})
+                            .setdefault(channel, {})
+                            .setdefault(model, {key: 0 for key in COUNTERS}))
+                lifetime["requests"] += 1
+                lifetime["success" if success else "failed"] += 1
+                lifetime["tokens"] += int(tokens or 0)
             if user:
                 user_bucket = self.data.setdefault("users", {})
                 user_day = user_bucket.setdefault(user, {}).setdefault(day, {key: 0 for key in COUNTERS})
@@ -170,6 +206,17 @@ class UsageRecorder:
         today = on.isoformat()
         used = {"requests": 0, "success": 0, "failed": 0, "tokens": 0}
         with self.lock:
+            if period == "total":
+                # Lifetime cumulative (prune-proof) instead of the day sum:
+                # pruned days would make the total regress and reset the
+                # free-budget baseline. Without a row the day sum below
+                # still answers (a model that was never recorded counts 0).
+                row = ((self.data.get("totals") or {}).get(channel)
+                       or {}).get(model)
+                if isinstance(row, dict):
+                    for key in used:
+                        used[key] = int(row.get(key) or 0)
+                    return used
             for day, bucket in self.data["days"].items():
                 if period == "day" and day != today:
                     continue

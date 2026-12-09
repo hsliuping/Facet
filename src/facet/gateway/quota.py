@@ -53,24 +53,64 @@ def _number(value):
         return None
 
 
+# reset 头派生值的合理边界。相对秒数/时长封顶在套餐窗口量级（月）：reset
+# 描述的是当前配额窗口的重置点，比这更长的值只会把渠道冷却成事实下线
+# （每次响应都重新武装），宁可丢掉也不能信。绝对时间戳额外要求落在
+# [1970, 真实时钟+1年]：上游把毫秒误当秒时 reset 会落到约 5 万年后。
+MAX_RESET_WINDOW_SECONDS = 45 * 24 * 3600
+RESET_EPOCH_CEILING = 366 * 86400
+# 裸数字 epoch 秒的下界（2001-09 之后）：更小的数按相对秒数解释。
+EPOCH_SECONDS_FLOOR = 1e9
+
+
 def _reset_at(value, now: float):
     if value is None:
         return None
     text = str(value).strip()
+    # 绝对时间戳的合理性以真实时钟为界：调用方传入的 now 可能是测试用
+    # 的小值（1970 附近），真实的 2026 年 ISO 重置点不能因此被拒。
+    ceiling = time.time() + RESET_EPOCH_CEILING
     try:
         moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
         if moment.tzinfo is None:
             moment = moment.replace(tzinfo=timezone.utc)
-        return moment.timestamp()
+        stamp = moment.timestamp()
+        return stamp if 0 <= stamp <= ceiling else None
     except ValueError:
         pass
     seconds = _number(text)
     if seconds is not None and seconds >= 0:
-        return now + seconds
+        if seconds >= EPOCH_SECONDS_FLOOR:
+            if seconds <= ceiling:
+                return seconds
+            if seconds / 1000.0 <= ceiling:
+                return seconds / 1000.0  # epoch 毫秒误标成秒
+            return None
+        return now + min(seconds, MAX_RESET_WINDOW_SECONDS)
     match = DURATION.fullmatch(text.lower())
     if match and any(match.groups()):
         hours, minutes, secs = (float(part or 0) for part in match.groups())
-        return now + hours * 3600 + minutes * 60 + secs
+        return now + min(hours * 3600 + minutes * 60 + secs,
+                         MAX_RESET_WINDOW_SECONDS)
+    return None
+
+
+def sane_reset_ts(value, now: float | None = None) -> int | None:
+    """Vendor reset epoch (documented ms, sometimes seconds) -> sane epoch seconds.
+
+    Window resets arrive in mixed units; one misread lands ~50,000 years out
+    and every sweep re-arms a near-permanent cooldown from it. Values inside
+    [1970, now+1y] pass through as epoch seconds, everything else is dropped
+    (the caller then falls back to its default cooldown).
+    """
+    now = time.time() if now is None else now
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    seconds = value / 1000.0 if value >= 1e11 else value
+    if 0 <= seconds <= now + RESET_EPOCH_CEILING:
+        return int(seconds)
     return None
 
 

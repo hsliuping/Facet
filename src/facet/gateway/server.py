@@ -2468,6 +2468,8 @@ class App:
                     continue
                 if reset <= now:
                     continue  # no reset scheduled: the fixed cooldown stands
+                if reset > now + PLAN_RESET_CAP_HOURS * 3600.0:
+                    continue  # 超出窗口上限的重置点是上游单位错乱，不可信
                 best = max(best, reset - now)
                 level = str(window.get("level") or "plan")
         if best <= 0.0:

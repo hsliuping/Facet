@@ -610,6 +610,7 @@ class _OpenAIToAnthropicStream(_SSEConverter):
         self.started = False
         self.block_index = 0
         self.open_block: tuple | None = None   # ("text", idx) | ("tool", idx, entry)
+        self.body_started = False              # 已开过 text/tool 块则 thinking 不可再开
         self.tools: dict[int, dict] = {}       # openai tool index -> entry
         self.prompt_tokens = 0
         self.cached_tokens = 0
@@ -662,6 +663,7 @@ class _OpenAIToAnthropicStream(_SSEConverter):
         self.block_index += 1
         entry["started"] = True
         entry["index"] = index
+        self.body_started = True
         self.open_block = ("tool", index, entry)
         out.append(_event_line("content_block_start", {
             "index": index,
@@ -697,9 +699,13 @@ class _OpenAIToAnthropicStream(_SSEConverter):
         choice = (event.get("choices") or [{}])[0]
         delta = choice.get("delta") or {}
         reasoning = delta.get("reasoning_content")
-        if reasoning:
+        if reasoning and not self.body_started:
             # GLM/DeepSeek 等先吐 reasoning_content 再吐 content；首个
-            # 分片开 thinking 块，后续只发 thinking_delta。
+            # 分片开 thinking 块，后续只发 thinking_delta。Anthropic 契约
+            # 要求 thinking 位于所有 text/tool_use 块之前：正文或工具块开
+            # 过之后才迟到的思考增量只能丢弃——新开 thinking 块会把它插
+            # 到正文/工具调用后面（Claude Code 拒绝渲染），中途截断工具
+            # 输入流更糟。
             if self.open_block is None or self.open_block[0] != "thinking":
                 out.append(self._start_thinking())
             out.append(_event_line("content_block_delta", {
@@ -714,6 +720,7 @@ class _OpenAIToAnthropicStream(_SSEConverter):
                 index = self.block_index
                 self.block_index += 1
                 self.open_block = ("text", index)
+                self.body_started = True
                 out.append(_event_line("content_block_start", {
                     "index": index,
                     "content_block": {"type": "text", "text": ""},
