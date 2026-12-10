@@ -26,6 +26,9 @@ ALLOWED_FIELDS = (
     # 客户端的 effort 档位意图（low/medium/high/xhigh/max，仅原始档位，
     # 不含 prompt）：排查「开了 effort 但上游没生效」时先看这列有没有值。
     "effort",
+    # 意图路由只记录类别名/链名/置信度/状态/耗时，绝不记录消息正文。
+    "intent", "intent_route", "intent_confidence", "intent_status",
+    "classifier_ms", "route_source",
 )
 
 

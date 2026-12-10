@@ -1,3 +1,30 @@
+/* 意图路由规则行：描述占满剩余空间，链与 token 区间保持紧凑。 */
+.intent-rule-row {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) minmax(120px, 180px) 100px auto 100px auto;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.intent-rule-row input, .intent-rule-row select { min-width: 0; }
+.intent-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--panel-2);
+  font-size: 12px;
+}
+.intent-stats b { color: var(--text); }
+.intent-status-line { flex-basis: 100%; color: var(--muted); word-break: break-all; }
+@media (max-width: 900px) {
+  .intent-rule-row { grid-template-columns: 1fr 1fr; }
+}
+
 :root {
   --bg: #0a0e14;
   --panel: #121a24;

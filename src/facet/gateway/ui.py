@@ -137,6 +137,10 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
         _json(h, 200, app.diagnostics_payload())
         return True
 
+    if path == "/api/intent/stats" and method == "GET":
+        _json(h, 200, app.intent_stats())
+        return True
+
     if path == "/api/config" and method == "GET":
         _json(h, 200, app.public_config())
         return True

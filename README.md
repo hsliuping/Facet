@@ -80,6 +80,7 @@ facet serve                       # ② 启动网关，默认监听 http://127.0
 
 - wheel 内置控制台前端与注册表，与 Windows 安装包、Docker **功能完全一致**，区别只是没有托盘和开机自启（Linux 上用 systemd：见 [Linux 一键安装](#linux-一键安装systemd-服务) 或 `facet serve` 挂到自己的进程管理器）。
 - 下游 agent 接入（curl / SDK / 端点 / 错误码）见 [Agent / SDK 接入指南](docs/agent-integration.md)。
+- 按意图自动选择 `default` / `cheap` 链、shadow 观察、预算与审计排障见 [意图路由接入指南](docs/intent-routing.md)。
 - CLI 附带模型事实表查询：`facet "模型名"`、`facet --free --tools`（筛选支持工具调用的免费模型）。
 
 ### macOS 一键安装（launchd 服务）

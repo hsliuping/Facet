@@ -23,6 +23,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, build_opener, urlopen
 
+from .intent import (IntentConfig, parse_intent_config,
+                     validate_intent_routes)
 from .quota import quota_view
 
 OPENAI = "openai"
@@ -813,6 +815,7 @@ class ModelPolicy:
     # 写 fallback_unknown: true 即可。
     fallback_unknown: bool = False
     fallback_route: str = "default"
+    intent: IntentConfig = field(default_factory=IntentConfig)
 
 
 def parse_model_policy(raw) -> ModelPolicy:
@@ -838,7 +841,8 @@ def parse_model_policy(raw) -> ModelPolicy:
     fallback_route = raw.get("fallback_route") or "default"
     if not isinstance(fallback_route, str) or not fallback_route.strip():
         raise ValueError("models.fallback_route 必须是路由名")
-    return ModelPolicy(branded, fallback_unknown, fallback_route.strip())
+    intent = parse_intent_config(raw.get("intent"))
+    return ModelPolicy(branded, fallback_unknown, fallback_route.strip(), intent)
 
 
 @dataclass(frozen=True)
@@ -1016,6 +1020,7 @@ def resolve_model(
     model: str,
     hint: str | None = None,
     blocked: set[str] | frozenset[str] | None = None,
+    intent_hint: str | None = None,
 ) -> ModelDecision:
     """Decide how a client-supplied model name is served.
 
@@ -1040,7 +1045,16 @@ def resolve_model(
     elif requested.startswith(INTERNAL_MODEL_PREFIXES):
         internal_hint = requested.split(":", 1)[1].strip() or "default"
 
-    route_hint = header_hint or internal_hint or policy.fallback_route or "default"
+    # 意图 hint 只接管“未显式指定 X-Route 的默认内部调度”。facet-cheap /
+    # facet-free / facet-agent、其它 branded 名以及 auto:xxx 都有明确的
+    # 运营者意图，不能被分类结果覆盖；exact 模型也不受影响。
+    intent_eligible = (
+        header_hint is None
+        and requested in (AUTO_MODEL, "facet", "facet-auto")
+    )
+    chosen_intent_hint = (intent_hint or "").strip() if intent_eligible else ""
+    route_hint = (header_hint or chosen_intent_hint or internal_hint
+                  or policy.fallback_route or "default")
     route = config.route(protocol, route_hint)
     ordered = route.channels if route else ()
 
@@ -1377,6 +1391,7 @@ def parse_config(raw: dict) -> Config:
         if f"{protocol}:default" not in routes:
             raise ValueError(f"缺少 {protocol}:default 路由")
     model_policy = parse_model_policy(raw.get("models"))
+    validate_intent_routes(model_policy.intent, routes)
     declared = set().union(*(explicit_models(c) for c in channels))
     for name in model_policy.branded:
         if name in declared:
@@ -1437,6 +1452,10 @@ class ChannelState:
     half_open: bool = False
     req_times: deque = field(default_factory=deque)
     tok_events: deque = field(default_factory=deque)
+    # 内部意图分类/探测的独立速率窗口：计入真实 RPM/TPM 配额，但绝不进入
+    # _success_rate 的 attempts/successes，避免 shadow 分类改变加权排序。
+    internal_req_times: deque = field(default_factory=deque)
+    internal_tok_events: deque = field(default_factory=deque)
     total_requests: int = 0
     served_requests: int = 0
     failed_requests: int = 0
@@ -1457,6 +1476,10 @@ class ChannelState:
             self.req_times.popleft()
         while self.tok_events and now - self.tok_events[0][0] > 86400:
             self.tok_events.popleft()
+        while self.internal_req_times and now - self.internal_req_times[0] > 86400:
+            self.internal_req_times.popleft()
+        while self.internal_tok_events and now - self.internal_tok_events[0][0] > 86400:
+            self.internal_tok_events.popleft()
         if self.model_cooldown_until:
             expired = [w for w, until in self.model_cooldown_until.items()
                        if until <= now]
@@ -1471,24 +1494,43 @@ class ChannelState:
             return False, f"cooling:{self.reason}"
         if rate.rpm is not None:
             recent = sum(1 for t in self.req_times if now - t < 60)
+            recent += sum(1 for t in self.internal_req_times if now - t < 60)
             if recent >= rate.rpm:
                 return False, "rpm_cap"
-        if rate.rpd is not None and len(self.req_times) >= rate.rpd:
+        if rate.rpd is not None and \
+                len(self.req_times) + len(self.internal_req_times) >= rate.rpd:
             return False, "rpd_cap"
         if rate.tpm is not None:
             recent = sum(n for t, n in self.tok_events if now - t < 60)
+            recent += sum(n for t, n in self.internal_tok_events if now - t < 60)
             if recent >= rate.tpm:
                 return False, "tpm_cap"
-        if rate.tpd is not None and sum(n for _, n in self.tok_events) >= rate.tpd:
+        if rate.tpd is not None and (
+                sum(n for _, n in self.tok_events)
+                + sum(n for _, n in self.internal_tok_events)) >= rate.tpd:
             return False, "tpd_cap"
         return True, "ok"
 
-    def note_attempt(self, now: float) -> None:
+    def note_attempt(self, now: float, *, probe: bool = False) -> None:
         self.total_requests += 1
         self.last_used = now
-        self.req_times.append(now)
-        if self.half_open:
-            self.half_open = False
+        if probe:
+            self.internal_req_times.append(now)
+        else:
+            self.req_times.append(now)
+            # 内部探测/分类不是半开窗口里的真实业务探针，不能替主请求
+            # 消耗唯一的 half-open 机会。
+            if self.half_open:
+                self.half_open = False
+
+    def note_tokens(self, tokens: int, now: float, *, internal: bool = False) -> None:
+        """累计 token 速率窗口；内部流量不进入主请求成功率样本。"""
+        if tokens > 0:
+            if internal:
+                self.internal_tok_events.append((now, tokens))
+            else:
+                self.tok_events.append((now, tokens))
+            self.total_tokens += tokens
 
     def mark_cooldown(self, seconds: float, reason: str, now: float,
                       per_model: bool = False, *, wire: str | None = None,
@@ -1846,6 +1888,7 @@ class StateStore:
         decision: ModelDecision | None = None,
         blocked: set[str] | frozenset[str] | None = None,
         agent_candidates: list[tuple[str, str]] | None = None,
+        rotate: bool = True,
     ) -> tuple[list[tuple[Channel, str]], Route | None]:
         """Return ([(channel, wire_model), ...], route) in attempt order.
 
@@ -1885,7 +1928,8 @@ class StateStore:
                 ordered.remove(sticky)
                 ordered.insert(0, sticky)
                 self.last_rotate = ""
-            elif decision.mode != "exact":
+            elif decision.mode != "exact" and rotate:
+                # 内部分类器只读取候选，不推进主请求的轮转盘。
                 ordered = self._rotate_tier(protocol, route, ordered)
             exact: list[tuple[Channel, str]] = []
             scheduled: list[tuple[Channel, str]] = []

@@ -357,6 +357,20 @@ function normalizeConfig() {
   // 直接拒绝，绝不悄悄换成别的模型。只有用户显式开启才做内部调度。
   if (c.models.fallback_unknown === undefined) c.models.fallback_unknown = false;
   c.models.fallback_route = c.models.fallback_route || 'default';
+  const it = c.models.intent || {};
+  c.models.intent = {
+    mode: ['off', 'shadow', 'on'].includes(it.mode) ? it.mode : 'off',
+    classifier: it.classifier || '',
+    timeout: it.timeout === undefined ? 4 : it.timeout,
+    min_confidence: it.min_confidence === undefined ? 0.6 : it.min_confidence,
+    cache_minutes: it.cache_minutes === undefined ? 10 : it.cache_minutes,
+    session_hours: it.session_hours === undefined ? 24 : it.session_hours,
+    short_chars: it.short_chars === undefined ? 120 : it.short_chars,
+    daily_global_budget: it.daily_global_budget || 0,
+    daily_member_budget: it.daily_member_budget || 0,
+    prompt: it.prompt || '',
+    rules: Array.isArray(it.rules) ? it.rules : [],
+  };
 }
 
 async function loadConfig() {
@@ -4089,8 +4103,95 @@ function renderModels() {
     .map(([name, hint]) => name + '=' + hint).join('\n');
   $('set-fallback').checked = p.fallback_unknown === true;
   $('set-fallback-route').value = p.fallback_route || 'default';
+  renderIntentConfig();
   renderPolicyErrors([]);
   renderExactModels();
+  loadIntentStats().catch(() => {});
+}
+
+function renderIntentRules() {
+  const box = $('intent-rules');
+  if (!box) return;
+  const rules = state.config.models.intent.rules || [];
+  const routeNames = [...new Set((state.config.routes || []).map((r) => r.name))];
+  box.innerHTML = rules.map((rule, i) => `<div class="intent-rule-row" data-index="${i}">
+    <input class="intent-name" data-field="name" value="${esc(rule.name || '')}" placeholder="例如：编写或修复测试" aria-label="意图描述">
+    <select class="intent-route" data-field="route" aria-label="目标路由链">
+      ${routeNames.map((name) => `<option value="${esc(name)}" ${rule.route === name ? 'selected' : ''}>${esc(name)}</option>`).join('')}
+    </select>
+    <input class="intent-min" data-field="min_tokens" type="number" min="0" value="${Number(rule.min_tokens) || 0}" title="最小输入 token（0=不限）" aria-label="最小 token">
+    <span class="sub-note">~</span>
+    <input class="intent-max" data-field="max_tokens" type="number" min="0" value="${Number(rule.max_tokens) || 0}" title="最大输入 token（0=不限）" aria-label="最大 token">
+    <button class="btn small ghost intent-remove" type="button" data-index="${i}" aria-label="删除意图">删除</button>
+  </div>`).join('');
+}
+
+function renderIntentConfig() {
+  const it = state.config.models.intent;
+  $('intent-mode').value = it.mode;
+  $('intent-classifier').value = it.classifier;
+  $('intent-timeout').value = it.timeout;
+  $('intent-confidence').value = it.min_confidence;
+  $('intent-global-budget').value = it.daily_global_budget;
+  $('intent-member-budget').value = it.daily_member_budget;
+  $('intent-short-chars').value = it.short_chars;
+  $('intent-cache-minutes').value = it.cache_minutes;
+  $('intent-prompt').value = it.prompt;
+  renderIntentRules();
+}
+
+function readIntentConfig(errors) {
+  const num = (id, label, min, max, integer = false) => {
+    const raw = $(id).value.trim();
+    const value = raw === '' ? 0 : Number(raw);
+    if (!Number.isFinite(value) || value < min || value > max || (integer && !Number.isInteger(value))) {
+      errors.push(`${label}必须是 ${min}~${max} 之间的${integer ? '整数' : '数字'}`);
+    }
+    return value;
+  };
+  const rules = [];
+  document.querySelectorAll('#intent-rules .intent-rule-row').forEach((row, i) => {
+    const name = row.querySelector('[data-field="name"]').value.trim();
+    const route = row.querySelector('[data-field="route"]').value;
+    const minTokens = Number(row.querySelector('[data-field="min_tokens"]').value) || 0;
+    const maxTokens = Number(row.querySelector('[data-field="max_tokens"]').value) || 0;
+    if (!name) errors.push(`意图规则第 ${i + 1} 行描述不能为空`);
+    if (!route) errors.push(`意图规则第 ${i + 1} 行必须选择路由链`);
+    if (minTokens < 0 || maxTokens < 0 || (maxTokens && maxTokens < minTokens)) {
+      errors.push(`意图规则第 ${i + 1} 行 token 区间不合法`);
+    }
+    rules.push({ name, route, min_tokens: minTokens, max_tokens: maxTokens });
+  });
+  const mode = $('intent-mode').value;
+  const classifier = $('intent-classifier').value.trim();
+  if (mode !== 'off' && !classifier) errors.push('启用 shadow/on 前必须填写分类器模型名');
+  return {
+    mode, classifier,
+    timeout: num('intent-timeout', '分类超时', 1, 15),
+    min_confidence: num('intent-confidence', '最低置信度', 0, 1),
+    cache_minutes: num('intent-cache-minutes', '缓存分钟', 0, 1440, true),
+    session_hours: state.config.models.intent.session_hours,
+    short_chars: num('intent-short-chars', '短追问字数', 0, 4000, true),
+    daily_global_budget: num('intent-global-budget', '全局日预算', 0, 1000000, true),
+    daily_member_budget: num('intent-member-budget', '成员日预算', 0, 1000000, true),
+    prompt: $('intent-prompt').value.trim(),
+    rules,
+  };
+}
+
+async function loadIntentStats() {
+  const box = $('intent-stats');
+  if (!box || !$('panel-models') || !$('panel-models').classList.contains('active')) return;
+  const s = await api('/api/intent/stats');
+  const statuses = Object.entries(s.statuses || {})
+    .map(([key, value]) => `${esc(key)} ${value}`).join(' · ') || '暂无分类';
+  box.innerHTML = `<span>今日分类调用 <b>${Number(s.today_calls) || 0}</b>${s.global_budget ? ` / ${s.global_budget}` : ''}</span>
+    <span>总评估 <b>${Number(s.total) || 0}</b></span>
+    <span>复用 <b>${Number(s.reused) || 0}</b></span>
+    <span>p50 <b>${Number(s.p50_ms) || 0}ms</b></span>
+    <span>p95 <b>${Number(s.p95_ms) || 0}ms</b></span>
+    <span>熔断 <b>${s.circuit_open ? '是' : '否'}</b></span>
+    <div class="intent-status-line">${statuses}</div>`;
 }
 
 function renderPolicyErrors(errors) {
@@ -4137,9 +4238,17 @@ function syncModelPolicy() {
   if (fallbackOn && !routeNames.has(fallbackRoute)) {
     errors.push(`未知名字默认走的链「${fallbackRoute}」不存在（现有：${[...routeNames].join('、') || '无'}）`);
   }
+  const intent = readIntentConfig(errors);
+  intent.rules.forEach((rule, i) => {
+    if (!routeNames.has(rule.route)) {
+      errors.push(`意图规则第 ${i + 1} 条指向的链「${rule.route}」不存在`);
+    }
+  });
   renderPolicyErrors(errors);
   if (errors.length) { renderBrandList(); return; }
-  state.config.models = { branded, fallback_unknown: fallbackOn, fallback_route: fallbackRoute };
+  state.config.models = {
+    branded, fallback_unknown: fallbackOn, fallback_route: fallbackRoute, intent,
+  };
   markDirty();
   renderBrandList();
 }
@@ -4155,6 +4264,34 @@ $('model-status-filter').addEventListener('click', (e) => {
 });
 $('set-fallback-route').addEventListener('input', syncModelPolicy);
 $('set-fallback').addEventListener('change', syncModelPolicy);
+['intent-mode', 'intent-classifier', 'intent-timeout', 'intent-confidence',
+  'intent-global-budget', 'intent-member-budget', 'intent-short-chars',
+  'intent-cache-minutes', 'intent-prompt'].forEach((id) => {
+  $(id).addEventListener('input', syncModelPolicy);
+  $(id).addEventListener('change', syncModelPolicy);
+});
+$('intent-rules').addEventListener('input', (e) => {
+  if (e.target.matches('input, select')) syncModelPolicy();
+});
+$('intent-rules').addEventListener('change', (e) => {
+  if (e.target.matches('select')) syncModelPolicy();
+});
+$('intent-rules').addEventListener('click', (e) => {
+  const button = e.target.closest('.intent-remove');
+  if (!button) return;
+  // 直接删除当前 DOM 行，再统一从所有行读取；避免存在未通过校验的新行时
+  // state 尚未更新，按旧数组下标删错行。
+  button.closest('.intent-rule-row')?.remove();
+  syncModelPolicy();
+});
+$('btn-intent-add-rule').addEventListener('click', () => {
+  syncModelPolicy();
+  state.config.models.intent.rules.push({
+    name: '', route: 'default', min_tokens: 0, max_tokens: 0,
+  });
+  renderIntentRules();
+  syncModelPolicy();
+});
 $('access-tool').addEventListener('change', renderAccessSnippet);
 $('access-model').addEventListener('change', renderAccessSnippet);
 

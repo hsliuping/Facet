@@ -405,6 +405,23 @@ class ModelConsoleTests(unittest.TestCase):
         self.assertIn(
             "$('set-fallback').checked = p.fallback_unknown === true;", js)
 
+    def test_console_exposes_intent_routing_controls(self):
+        from facet.gateway.ui import STATIC_DIR
+        html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        for element_id in ("intent-mode", "intent-classifier", "intent-timeout",
+                           "intent-confidence", "intent-global-budget",
+                           "intent-member-budget", "intent-rules",
+                           "intent-stats"):
+            self.assertIn(f'id="{element_id}"', html)
+        self.assertIn("c.models.intent = {", js)
+        self.assertIn("mode: ['off', 'shadow', 'on'].includes(it.mode)", js)
+        self.assertIn("function readIntentConfig(errors)", js)
+        self.assertIn("async function loadIntentStats()", js)
+        self.assertIn("/api/intent/stats", js)
+        # 老配置缺省时前端也必须是 off，不能悄悄开启真实改路由。
+        self.assertIn("includes(it.mode) ? it.mode : 'off'", js)
+
 
 if __name__ == "__main__":
     unittest.main()

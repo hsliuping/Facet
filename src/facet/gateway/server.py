@@ -56,6 +56,8 @@ from .core import (
     resolve_model, resolve_secret, upstream_path_for, vision_wire,
     open_upstream,
 )
+from .intent import (IntentRouter, IntentConfig, ON as INTENT_ON,
+                     SHADOW as INTENT_SHADOW, extract_turn)
 from .keys import KeyStore
 from .notifier import ReminderService
 from .center import CenterClient
@@ -1686,6 +1688,10 @@ class App:
             config = parse_config(self.raw)
         self.config = config
         self.store = StateStore(config)
+        # 意图分类运行时（默认 off，不产生任何上游调用）。传输层在下方
+        # 实现；它直接选一个渠道发非流式小请求，不再经过 _completion。
+        self.intent_router = IntentRouter(config.models.intent,
+                                          self._classifier_transport)
         # 上游明确拒收的请求参数，按 (channel, wire_model) 记忆：命中后
         # 转发前直接剥离，避免每个请求都先吃一次 400 再重试。配置热重载
         # 不清空——它描述的是上游模型行为，与本地路由配置无关；进程重启
@@ -1973,11 +1979,11 @@ class App:
 
     def record_usage(self, channel: str, success: bool, tokens: int = 0,
                      model: str = "", input_tokens: int = 0,
-                     cached_tokens: int = 0, h=None) -> None:
+                     cached_tokens: int = 0, h=None, user: str = "") -> None:
         if self.usage:
             self.usage.record(channel, success, tokens, model=model,
                               input_tokens=input_tokens, cached_tokens=cached_tokens,
-                              user=getattr(h, "user_key", ""))
+                              user=user or getattr(h, "user_key", ""))
 
     def apply_quota(self, name: str, headers) -> None:
         """Observe upstream quota headers; cool early when the window is empty."""
@@ -3426,10 +3432,28 @@ class App:
                     if value and not str(value).startswith("env:"):
                         vendor_map[env_name] = "***"
         policy = self.config.models
+        intent = policy.intent
         visible["models"] = {
             "branded": dict(policy.branded),
             "fallback_unknown": policy.fallback_unknown,
             "fallback_route": policy.fallback_route,
+            "intent": {
+                "mode": intent.mode,
+                "classifier": intent.classifier,
+                "timeout": intent.timeout,
+                "min_confidence": intent.min_confidence,
+                "cache_minutes": intent.cache_minutes,
+                "session_hours": intent.session_hours,
+                "short_chars": intent.short_chars,
+                "daily_global_budget": intent.daily_global_budget,
+                "daily_member_budget": intent.daily_member_budget,
+                "prompt": intent.prompt,
+                "rules": [
+                    {"name": rule.name, "route": rule.route,
+                     "min_tokens": rule.min_tokens, "max_tokens": rule.max_tokens}
+                    for rule in intent.rules
+                ],
+            },
         }
         # Account management-plane creds mask exactly like the vendor slot.
         for account in (visible.get("accounts") or []):
@@ -3650,6 +3674,7 @@ class App:
                           if key.split("|", 1)[0] in new.states}
             self.config = config
             self.store = new
+        self.intent_router.update(config.models.intent)
         self._refresh_billing_ranks()
 
     def reset_channel(self, name: str) -> bool:
@@ -8122,6 +8147,176 @@ class App:
             },
         }
 
+    # ------------------------------------------------------- intent routing
+    def _classifier_transport(self, system: str, user: str, timeout: float,
+                              member: str = "") -> str:
+        """Send one non-streaming classification request through a live channel.
+
+        This deliberately bypasses the public request pipeline and, crucially,
+        recursive intent evaluation. It may *read* channel health/rate state,
+        but must not write success/cooldown/RPM/rotation: in shadow mode even
+        a classifier failure cannot change which channel the main request
+        uses. Usage and audit are recorded for the originating member.
+        """
+        cfg = self.config
+        name = cfg.models.intent.classifier
+        decision = resolve_model(cfg, OPENAI, name)
+        if decision.mode == "rejected":
+            # 允许分类器使用 anthropic 渠道的显式模型名。
+            decision = resolve_model(cfg, ANTHROPIC, name)
+            protocol = ANTHROPIC
+        else:
+            protocol = OPENAI
+        blocked = self.blocked_channels()
+        candidates, _ = self.store.pick(
+            protocol, decision.hint, decision.exposed, None,
+            decision=decision, blocked=blocked, rotate=False)
+        candidates = [(channel, wire) for channel, wire in candidates
+                      if channel.name not in blocked]
+        candidates, _ = self._apply_catalog_filter(candidates, decision)
+        candidates, _ = self._apply_dead_filter(candidates)
+        candidates, _ = self._apply_free_quota_filter(candidates, decision)
+        candidates, _ = self._apply_paid_budget_filter(candidates)
+        if not candidates:
+            raise RuntimeError("no available classifier channel")
+
+        payload = {
+            "model": name,
+            "messages": [
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            "temperature": 0,
+            "max_tokens": 128,
+            "stream": False,
+        }
+        last_error: Exception | None = None
+        for channel, exposed_wire in candidates[:2]:
+            wire = exposed_wire
+            body = dict(payload)
+            # 分类流量计入渠道 RPM/RPD/TPM 滑动窗口，但不改冷却/成功状态。
+            try:
+                with self.store.lock:
+                    self.store.states[channel.name].note_attempt(
+                        time.time(), probe=True)
+            except Exception:
+                pass
+            try:
+                wire = exposed_wire
+                body["model"] = wire
+                normalize_kimi_temperature(body)
+                if channel.protocol != OPENAI:
+                    wire_proto = channel.protocol
+                    converted = convert_request(body, OPENAI, wire_proto)
+                else:
+                    wire_proto = OPENAI
+                    converted = body
+                path = upstream_path_for(channel.base_url, channel.upstream_path,
+                                         wire_proto)
+                headers = {"Content-Type": "application/json"}
+                if channel.api_key:
+                    if wire_proto == OPENAI:
+                        headers["Authorization"] = f"Bearer {channel.api_key}"
+                    else:
+                        headers["x-api-key"] = channel.api_key
+                if wire_proto == ANTHROPIC:
+                    headers["anthropic-version"] = "2023-06-01"
+                req = Request(
+                    channel.base_url + path,
+                    data=json.dumps(converted, ensure_ascii=False).encode("utf-8"),
+                    headers=headers, method="POST")
+                resp = open_upstream(req, min(float(timeout), channel.timeout),
+                                     channel.proxy, opener=open_with_proxy)
+                with resp:
+                    raw = resp.read(1024 * 1024)
+                    status = getattr(resp, "status", 200) or 200
+                if status >= 400:
+                    raise RuntimeError(f"classifier HTTP {status}")
+                data = json.loads(raw.decode("utf-8", "replace"))
+                if wire_proto == ANTHROPIC:
+                    texts = [part.get("text", "") for part in data.get("content", [])
+                             if isinstance(part, dict) and part.get("type") == "text"]
+                    text = "".join(texts)
+                else:
+                    text = (data.get("choices") or [{}])[0].get("message", {}).get(
+                        "content", "")
+                usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+                total_tokens, input_tokens, cached = _usage_fields(usage)
+                with self.store.lock:
+                    self.store.states[channel.name].note_tokens(
+                        total_tokens, time.time(), internal=True)
+                self.record_usage(channel.name, True, tokens=total_tokens,
+                                  model=wire, input_tokens=input_tokens,
+                                  cached_tokens=cached, user=member)
+                self.log_request(api="intent_classifier", protocol=protocol,
+                                 model=name, mode=decision.mode,
+                                 reason="intent-classifier", route=decision.hint,
+                                 channel=channel.name, wire_model=wire,
+                                 status="ok", http_status=200, stream=False,
+                                 tokens=total_tokens)
+                return str(text or "")
+            except HTTPError as exc:
+                last_error = exc
+                try:
+                    detail = exc.read(512).decode("utf-8", "replace")
+                except Exception:
+                    detail = ""
+                # 不写共享冷却：分类请求可能只是不支持某参数/模型，不能
+                # 因此把主请求的健康渠道冻结。只在分类器自己的候选顺序中
+                # 继续尝试下一个渠道。
+                self.record_usage(channel.name, False, model=wire, user=member)
+                self.log_request(api="intent_classifier", protocol=protocol,
+                                 model=name, mode=decision.mode,
+                                 reason="intent-classifier", route=decision.hint,
+                                 channel=channel.name, wire_model=wire,
+                                 status="upstream_error", http_status=exc.code,
+                                 stream=False)
+            except Exception as exc:
+                last_error = exc
+                self.record_usage(channel.name, False, model=wire, user=member)
+        raise RuntimeError(f"classifier transport failed: {last_error}")
+
+    def _evaluate_intent(self, body: dict, protocol: str, model: str,
+                         header_hint: str | None, session: str | None,
+                         member: str, tokens: int,
+                         request_protocol: str = OPENAI) -> dict:
+        """Return audit fields plus `hint` to apply (only in on mode)."""
+        cfg = self.config.models.intent
+        empty = {"hint": "", "audit": {}}
+        if not cfg.enabled or header_hint:
+            return empty
+        # 只评估默认内部调度；其它名字连消息提取都不必做。
+        if model not in (AUTO_MODEL, "facet", "facet-auto"):
+            return empty
+        # 该协议没有目标链时不采用建议，避免 config.route 静默回退到
+        # default，而审计仍记录一个实际未生效的 route。
+        available_routes = {
+            key.split(":", 1)[1] for key in self.config.routes
+            if isinstance(key, str) and key.startswith(f"{request_protocol}:")
+        }
+        try:
+            decision = self.intent_router.evaluate(
+                body, protocol, tokens, session=session, member=member)
+        except Exception:
+            return empty
+        audit = decision.audit_fields()
+        applied = "on" if cfg.mode == INTENT_ON else "shadow"
+        audit["route_source"] = f"intent_{applied}:{decision.source or decision.status}"
+        result = {"hint": "", "audit": audit}
+        if decision.suggested and decision.route not in available_routes:
+            # shadow 和 on 都标记“该协议无法采用”，避免评估时误以为建议
+            # 可直接生效；on 时不返回该 hint，防止静默回退 default。
+            audit["route_source"] += ":unavailable_for_protocol"
+        elif cfg.mode == INTENT_ON and decision.suggested:
+            result["hint"] = decision.route
+        return result
+
+    def intent_stats(self) -> dict:
+        try:
+            return self.intent_router.stats()
+        except Exception as exc:
+            return {"enabled": False, "error": str(exc)[:200]}
+
     # ------------------------------------------------------------- completion
     def _chat_candidates(self, protocol, decision, body, session,
                          agent_candidates, needs_vision, blocked):
@@ -8191,18 +8386,49 @@ class App:
             effort_intent = effort_from_anthropic(body)
         model = str(body.get("model") or "").strip() or AUTO_MODEL
         _log_inbound_shape(body, len(raw))
-        metadata = body.get("metadata")
-        session = (
-            h.headers.get("X-Session-Id")
-            or body.get("user")
+        # 主路由粘性 ID 保持原有口径（body.user / metadata.user_id），
+        # 避免升级后老客户端的会话粘滞失效。
+        metadata = body.get("metadata") if isinstance(body, dict) else None
+        sticky_session = (
+            (h.headers.get("X-Session-Id") if h is not None else None)
+            or (body.get("user") if isinstance(body, dict) else None)
             or (metadata.get("user_id") if isinstance(metadata, dict) else None)
         )
-        if not isinstance(session, str):
-            session = None
+        if not isinstance(sticky_session, str):
+            sticky_session = None
+
+        # 意图轮次键更严格：普通用户 ID 不能代表会话。仅专用 header 或
+        # Claude Code 的 JSON metadata.user_id.session_id 可作为显式会话，
+        # 其余由 IntentRouter 使用首条用户消息指纹。
+        intent_session = ""
+        if h is not None:
+            intent_session = (h.headers.get("x-opencode-session")
+                              or h.headers.get("x-session-id") or "").strip()
+        if not intent_session and protocol == ANTHROPIC \
+                and isinstance(metadata, dict):
+            raw_user = metadata.get("user_id")
+            if isinstance(raw_user, str) and raw_user.startswith("{"):
+                try:
+                    user_meta = json.loads(raw_user)
+                    candidate = user_meta.get("session_id") if isinstance(user_meta, dict) else None
+                    if isinstance(candidate, str):
+                        intent_session = candidate.strip()
+                except (ValueError, TypeError):
+                    pass
+        intent_session = intent_session or None
 
         blocked = self.blocked_channels()
+        header_route = h.headers.get("X-Route")
+        try:
+            estimated_tokens = _estimate_tokens(body)
+        except Exception:
+            estimated_tokens = 0
+        intent_result = self._evaluate_intent(
+            body, protocol, model, header_route, intent_session,
+            getattr(h, "user_key", ""), estimated_tokens, protocol)
         decision = resolve_model(
-            self.config, protocol, model, h.headers.get("X-Route"), blocked,
+            self.config, protocol, model, header_route, blocked,
+            intent_hint=intent_result["hint"],
         )
         route = self.config.route(protocol, decision.hint)
         if route is not None and route.system_prompt:
@@ -8217,11 +8443,12 @@ class App:
             "reason": decision.reason,
             "route": decision.hint,
             "stream": bool(body.get("stream")),
-            "sticky": bool(session),
+            "sticky": bool(sticky_session),
             "rid": _rid(),
         }
         if effort_intent:
             log_base["effort"] = effort_intent
+        log_base.update(intent_result["audit"])
         # 跨协议回退（Defaults.cross_protocol_fallback，默认开）：本协议选
         # 不出可用渠道时，改用另一协议的同名路由链再选一次；协议转换在渠道
         # 边界由 _forward 现场完成（convert.py）。Claude Code 这类只讲
@@ -8236,7 +8463,8 @@ class App:
             # 是常见场景）。仍不认识才如实 400。
             if self.config.defaults.cross_protocol_fallback:
                 alt_decision = resolve_model(
-                    self.config, alt_protocol, model, h.headers.get("X-Route"), blocked,
+                    self.config, alt_protocol, model, header_route, blocked,
+                    intent_hint=intent_result["hint"],
                 )
                 if alt_decision.mode != "rejected":
                     decision = alt_decision
@@ -8265,7 +8493,7 @@ class App:
         # 过滤在两条路径上完全一致。
         pick_protocol = cross_protocol or protocol
         candidates, skips = self._chat_candidates(
-            pick_protocol, decision, body, session, agent_candidates,
+            pick_protocol, decision, body, sticky_session, agent_candidates,
             needs_vision, blocked)
         catalog_skipped = skips["catalog"]
         quota_skipped = skips["quota"]
@@ -8285,7 +8513,7 @@ class App:
                 alt_agents = (self._agent_candidates()
                               if alt_decision.mode == "agent" else None)
                 candidates, _alt_skips = self._chat_candidates(
-                    alt_protocol, alt_decision, body, session, alt_agents,
+                    alt_protocol, alt_decision, body, sticky_session, alt_agents,
                     needs_vision, blocked)
                 if candidates:
                     cross_protocol = alt_protocol
@@ -8361,7 +8589,7 @@ class App:
             return
 
         with self.store.lock:
-            sticky = self.store.session_channel(session, time.time())
+            sticky = self.store.session_channel(sticky_session, time.time())
         failures: list[dict] = []
         attempt = 0
         queue = list(candidates[: self.config.defaults.max_failover + 1])
@@ -8414,7 +8642,7 @@ class App:
                     if not relay_error:
                         # A channel whose stream just died must not become the
                         # session's sticky pick for the next half hour.
-                        self.store.bind_session(session, channel.name, time.time())
+                        self.store.bind_session(sticky_session, channel.name, time.time())
                     return
 
                 if error[1] == "bad_request":

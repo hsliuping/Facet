@@ -498,7 +498,7 @@ class SourceAssertionsTests(unittest.TestCase):
         self.assertEqual(len(pattern.findall(self.server)), 5)
         sticky = re.compile(
             r"with self\.store\.lock:\n"
-            r"\s+sticky = self\.store\.session_channel\(session, time\.time\(\)\)")
+            r"\s+sticky = self\.store\.session_channel\(sticky_session, time\.time\(\)\)")
         self.assertEqual(len(sticky.findall(self.server)), 1)
 
     def test_no_repr_in_catalog_error(self):

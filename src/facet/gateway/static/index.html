@@ -6,7 +6,7 @@
   <title>Facet · 渠道调度控制台</title>
   <link rel="icon" href="/static/favicon.ico?v=20261127-01">
   <link rel="apple-touch-icon" href="/static/favicon.ico?v=20261127-01">
-  <link rel="stylesheet" href="/static/style.css?v=20261207-01">
+  <link rel="stylesheet" href="/static/style.css?v=20261210-intent">
 </head>
 <body>
   <div class="shell">
@@ -312,6 +312,63 @@
             </div>
             <div class="policy-errors" id="policy-errors" hidden></div>
             <p class="hint" id="fallback-hint" hidden></p>
+          </div>
+
+          <div class="card settings-card" id="intent-routing-card">
+            <div class="card-top">
+              <div>
+                <h3>意图路由 <span class="sub-note">（实验性）</span></h3>
+                <p class="sub-note">每轮开始用小模型判断最新用户消息的意图，为 facet-auto / auto 选择路由链。shadow 只记录建议、不改变实际路由；确认效果后再切到 on。分类失败、超时或预算耗尽会自动旁路，不影响请求。</p>
+              </div>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label for="intent-mode">运行模式</label>
+                <select id="intent-mode">
+                  <option value="off">关闭</option>
+                  <option value="shadow">观察（只记录，不改路由）</option>
+                  <option value="on">启用（按意图改路由）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="intent-classifier">分类器模型名</label>
+                <input id="intent-classifier" placeholder="例如一个快速便宜的模型；留空则不能启用">
+              </div>
+              <div class="field">
+                <label for="intent-timeout">超时（秒，1-15）</label>
+                <input id="intent-timeout" type="number" min="1" max="15" step="1">
+              </div>
+              <div class="field">
+                <label for="intent-confidence">最低置信度（0-1）</label>
+                <input id="intent-confidence" type="number" min="0" max="1" step="0.05">
+              </div>
+              <div class="field">
+                <label for="intent-global-budget">每日全局分类上限（0=不限）</label>
+                <input id="intent-global-budget" type="number" min="0" step="1">
+              </div>
+              <div class="field">
+                <label for="intent-member-budget">每成员每日上限（0=不限）</label>
+                <input id="intent-member-budget" type="number" min="0" step="1">
+              </div>
+              <div class="field">
+                <label for="intent-short-chars">短追问继承字数（0=关闭）</label>
+                <input id="intent-short-chars" type="number" min="0" max="4000" step="1">
+              </div>
+              <div class="field">
+                <label for="intent-cache-minutes">相同消息缓存分钟（0=关闭）</label>
+                <input id="intent-cache-minutes" type="number" min="0" max="1440" step="1">
+              </div>
+              <div class="field wide">
+                <label for="intent-prompt">自定义分类要求（留空使用内置中文 prompt；最多 4000 字符）</label>
+                <textarea id="intent-prompt" rows="2" maxlength="4000" placeholder="只描述如何区分类别；系统会自动追加编号与输出格式要求"></textarea>
+              </div>
+            </div>
+            <div class="field wide">
+              <label>意图规则（按顺序匹配；token 区间为可选条件，0 表示不限）</label>
+              <div id="intent-rules"></div>
+              <button class="btn small ghost" id="btn-intent-add-rule" type="button">+ 添加意图</button>
+            </div>
+            <div class="intent-stats" id="intent-stats">暂无统计</div>
           </div>
 
           <div class="card settings-card">
@@ -1167,7 +1224,7 @@
   </div>
 
   <div class="toast-wrap" id="toasts" aria-live="polite"></div>
-  <script src="/static/app.js?v=20261210-01"></script>
+  <script src="/static/app.js?v=20261210-intent"></script>
   <script src="/static/setup.js?v=20261125-02"></script>
 </body>
 </html>

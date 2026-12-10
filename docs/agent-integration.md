@@ -94,6 +94,8 @@ X-Route: default
 
 `X-Route` 只限制路由链，不是厂家名。响应头 `X-Routed-Via` 会给出实际尝试成功的 `渠道/上游模型`，便于排查。
 
+未传 `X-Route` 的 `facet-auto` / `auto` 请求还可以使用意图路由：由独立分类器建议 `default`、`cheap` 等链，`facet-cheap`、`facet-free`、`facet-agent`、`auto:xxx`、其他 branded 名和具体模型名不受影响。该功能默认 `off`，建议先以 `shadow` 观察；会话 ID、预算、审计字段和排障状态见 [意图路由接入指南](https://github.com/hsliuping/Facet/blob/main/docs/intent-routing.md)。
+
 ## 5. 请求示例
 
 ### 5.1 OpenAI Chat Completions
