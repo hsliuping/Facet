@@ -776,6 +776,50 @@ def normalize_kimi_temperature(payload: dict) -> dict:
     return payload
 
 
+# 上游对未知请求参数的 400 措辞。NVIDIA NIM 的校验器会逐个列出
+# `Unsupported parameter(s): `reasoning`, `foo``；不同模型接受的思考参数
+# 并不一致（stepfun-ai/step-5-preview 拒收 reasoning，nemotron 却接受），
+# 因此只能按渠道+模型学习，不能整个渠道一刀切。
+_UNSUPPORTED_PARAM_RE = re.compile(
+    r"unsupported parameter\(s\)\s*:\s*(.+?)(?:\"|$|})", re.IGNORECASE)
+
+
+def unsupported_upstream_params(status: int, excerpt: str) -> set[str]:
+    """Extract parameter names an upstream 400 says it does not support.
+
+    Returns only simple identifier names actually present in the error text;
+    empty for unrelated 400s (invalid key/model/prompt etc.).
+    """
+    if status != 400 or not excerpt:
+        return set()
+    match = _UNSUPPORTED_PARAM_RE.search(excerpt)
+    if not match:
+        return set()
+    tail = match.group(1)
+    params = set(re.findall(r"`([A-Za-z_][A-Za-z0-9_.]*)`", tail))
+    if not params:
+        params = set(re.findall(r"\b([A-Za-z_][A-Za-z0-9_]*)\b", tail))
+    # 错误句尾可能带上的英文虚词不是参数名。
+    return {p for p in params if p not in {"and", "or", "the", "parameter", "parameters"}}
+
+
+def drop_unsupported_params(payload: dict, params: set[str]) -> None:
+    """Remove upstream-rejected params, preserving reasoning intent if possible.
+
+    `reasoning: {"effort": "high"}` 的语义等价于 `reasoning_effort: "high"`；
+    仅当上游没有同时拒收 reasoning_effort 时才转换，否则直接丢弃，避免第二次
+    撞同一类 400。
+    """
+    for name in params:
+        if name == "reasoning" and "reasoning_effort" not in params:
+            reasoning = payload.get("reasoning")
+            if isinstance(reasoning, dict) and reasoning.get("effort"):
+                mapped = EFFORT_TO_OPENAI.get(str(reasoning["effort"]).lower())
+                if mapped and "reasoning_effort" not in payload:
+                    payload["reasoning_effort"] = mapped
+        payload.pop(name, None)
+
+
 def channel_tier(channel, subscriptions: list[dict]) -> str:
     """Explicit channel.tier wins; otherwise infer from linked subscriptions."""
     if channel.tier:
@@ -853,6 +897,11 @@ def merge_secrets(new_raw: dict, old_raw: dict) -> dict:
         if channel.get("reasoning_effort") is None \
                 and prev.get("reasoning_effort") is not None:
             channel["reasoning_effort"] = prev["reasoning_effort"]
+        # first_byte_timeout 属于高级/运维字段，渠道编辑器暂未暴露；缺席时
+        # 继承已存值，避免在 UI 里改个开关就把慢模型的宽限阈值洗掉。
+        if channel.get("first_byte_timeout") is None \
+                and prev.get("first_byte_timeout") is not None:
+            channel["first_byte_timeout"] = prev["first_byte_timeout"]
         # Channel-bound management creds (channel = account) follow the same
         # masked-inheritance rules as the vendor-level slot.
         creds = channel.get("creds")
@@ -1637,6 +1686,12 @@ class App:
             config = parse_config(self.raw)
         self.config = config
         self.store = StateStore(config)
+        # 上游明确拒收的请求参数，按 (channel, wire_model) 记忆：命中后
+        # 转发前直接剥离，避免每个请求都先吃一次 400 再重试。配置热重载
+        # 不清空——它描述的是上游模型行为，与本地路由配置无关；进程重启
+        # 后重新学习（一次 400 的成本可接受，且能自动适应上游升级）。
+        self._unsupported_params: dict[tuple[str, str], set[str]] = {}
+        self._param_memory_lock = threading.Lock()
         # 能力库（capability.py）：视觉验真结果；路由的视觉门禁读它。
         self.capabilities = capability_mod.CapabilityStore(
             self.config_path.parent / "model-capabilities.json"
@@ -8416,7 +8471,7 @@ class App:
 
     # --------------------------------------------------------------- upstream
     def _forward(self, h, protocol, channel, wire, body, attempt, handoff,
-                 audit=None, delivery=None):
+                 audit=None, delivery=None, _param_retry: bool = False):
         """Relay one attempt. Return None on success, else (status, reason, seconds).
 
         delivery["effort"]（可选）是 Responses 桥接提取的 reasoning.effort
@@ -8430,6 +8485,11 @@ class App:
             payload = dict(body)
             payload["model"] = wire
             normalize_kimi_temperature(payload)
+            # 已知会被该模型拒收的参数：转发前剥离（上游行为学习缓存）。
+            with self._param_memory_lock:
+                known_bad = self._unsupported_params.get((channel.name, wire))
+            if known_bad:
+                drop_unsupported_params(payload, known_bad)
             stream = bool(payload.get("stream"))
             # Scheduling guarantees wire_proto == protocol (Router.pick skips
             # other-protocol channels); the conversion branch below remains a
@@ -8498,13 +8558,30 @@ class App:
             # 流式：首字节快速判死（默认 20s，可由 defaults 覆盖），首字节之后
             # 由 channel.timeout 约束块间空闲间隔；非流式经聚合路径同样
             # 用首字节判死（上游流式返回，首 token 秒级）。
-            fb = self.config.defaults.first_byte_timeout if (stream or aggregate) else None
+            fb = (channel.first_byte_timeout
+                  or self.config.defaults.first_byte_timeout) \
+                if (stream or aggregate) else None
             idle = self.config.defaults.stream_idle_timeout if (stream or aggregate) else None
             resp = open_upstream(req, channel.timeout, channel.proxy,
                                  first_byte=min(fb, channel.timeout) if fb else None,
                                  idle=idle, opener=open_with_proxy)
         except HTTPError as exc:
             raw = exc.read()
+            rejected = unsupported_upstream_params(
+                exc.code, raw.decode("utf-8", "replace")[:2000])
+            if rejected:
+                # 学习上游模型的参数白名单；下一次请求在组装 payload 时
+                # 直接剥离。仅在参数确实存在于本次请求时重试，避免重发
+                # 完全相同的 body。
+                with self._param_memory_lock:
+                    self._unsupported_params.setdefault(
+                        (channel.name, wire), set()).update(rejected)
+                if not _param_retry and rejected & set(payload):
+                    if delivery is not None:
+                        delivery["param_retry"] = sorted(rejected & set(payload))
+                    return self._forward(
+                        h, protocol, channel, wire, body, attempt, handoff,
+                        audit, delivery, _param_retry=True)
             quota, seconds, reason = parse_cooldown(
                 exc.code, exc.headers, raw,
                 channel.cooldown_minutes, self.config.defaults.max_cooldown_hours, now,

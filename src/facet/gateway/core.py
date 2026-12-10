@@ -587,6 +587,10 @@ class Channel:
     cooldown_minutes: int
     rate: Rate
     timeout: int
+    # 渠道级首字节上限覆盖（秒）：留空/0 跟随 defaults.first_byte_timeout。
+    # 某些推理模型（如 NVIDIA 上的 stepfun）排队/首 token 明显更慢，全局
+    # 20s 会把它们的正常请求误判为挂死；只给这类渠道单独放宽。
+    first_byte_timeout: int = 0
     enabled: bool = True
     upstream_path: str | None = None
     tier: str = ""  # "", "free" or "paid"; empty infers from linked subscriptions
@@ -1285,6 +1289,7 @@ def parse_config(raw: dict) -> Config:
             cooldown_minutes=int(item.get("cooldown_minutes", defaults.cooldown_minutes)),
             rate=rate,
             timeout=int(item.get("timeout", defaults.timeout)),
+            first_byte_timeout=max(0, int(item.get("first_byte_timeout") or 0)),
             enabled=bool(item.get("enabled", True)),
             upstream_path=upstream_path,
             tier=tier,

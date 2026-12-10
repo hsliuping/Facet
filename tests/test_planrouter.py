@@ -18,7 +18,9 @@ from facet.gateway.core import (OPENAI, ANTHROPIC, FREE_CHANNEL_MACRO, StateStor
                              load_config, open_with_proxy, parse_cooldown,
                              parse_config, vision_wire, wire_model)
 from facet.gateway.keys import KeyStore, normalize_limits
-from facet.gateway.server import App, HealthProber, merge_secrets
+from facet.gateway.server import (App, HealthProber, merge_secrets,
+                                  unsupported_upstream_params,
+                                  drop_unsupported_params)
 
 BASE = {
     "listen": {"host": "127.0.0.1", "port": 8787},
@@ -632,6 +634,94 @@ class HealthProberTests(unittest.TestCase):
         self.assertNotIn("plan-a", prober._attempts)
 
 
+class UnsupportedParamTests(unittest.TestCase):
+    """上游 400 拒收未知参数：学习、剥离并在同渠道重试一次。"""
+
+    def test_parse_nvidia_style_error(self):
+        excerpt = ('{"message":"Validation: Unsupported parameter(s): `reasoning`",'
+                   '"type":"Bad Request","code":400}')
+        self.assertEqual(unsupported_upstream_params(400, excerpt), {"reasoning"})
+        self.assertEqual(
+            unsupported_upstream_params(400, "Unsupported parameter(s): `temperature`, `top_p`"),
+            {"temperature", "top_p"})
+        # 无关 400 / 非 400 不得误判
+        self.assertEqual(unsupported_upstream_params(400, "invalid api key"), set())
+        self.assertEqual(unsupported_upstream_params(429, "Unsupported parameter(s): `x`"), set())
+
+    def test_reasoning_effort_is_preserved_when_possible(self):
+        payload = {"reasoning": {"effort": "xhigh"}, "messages": []}
+        drop_unsupported_params(payload, {"reasoning"})
+        self.assertNotIn("reasoning", payload)
+        self.assertEqual(payload["reasoning_effort"], "high")  # xhigh 降档
+        # 上游连 reasoning_effort 也拒收时不再转换
+        payload = {"reasoning": {"effort": "high"}}
+        drop_unsupported_params(payload, {"reasoning", "reasoning_effort"})
+        self.assertNotIn("reasoning", payload)
+        self.assertNotIn("reasoning_effort", payload)
+
+    def test_400_triggers_one_same_channel_retry_and_learns(self):
+        app = App(load_config(write_config(BASE)))
+        channel = app.config.channel("plan-a")
+        err_body = ('{"message":"Validation: Unsupported parameter(s): `reasoning`"}')
+
+        calls = []
+
+        def opener(req, *args, **kwargs):
+            calls.append(json.loads(req.data.decode("utf-8")))
+            if len(calls) == 1:
+                raise HTTPError(channel.base_url + "/v1/chat/completions", 400,
+                                "bad", {}, io.BytesIO(err_body.encode()))
+            return _StreamResp([b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+                                 b"data: [DONE]\n\n"])
+
+        body = {"messages": [{"role": "user", "content": "hi"}],
+                "reasoning": {"effort": "high"}, "stream": True}
+        h = _DropHandler(fail_after=99)
+        with mock.patch("facet.gateway.server.open_with_proxy", side_effect=opener):
+            with mock.patch.object(app, "record_usage"):
+                result = app._forward(h, OPENAI, channel, "wire-a", body, 0, False)
+        self.assertIsNone(result)
+        self.assertEqual(len(calls), 2)
+        self.assertIn("reasoning", calls[0])
+        self.assertNotIn("reasoning", calls[1])
+        self.assertEqual(calls[1]["reasoning_effort"], "high")
+        # 学习结果按渠道+模型记录
+        self.assertIn("reasoning", app._unsupported_params[("plan-a", "wire-a")])
+
+        # 下一个请求直接不带 reasoning（只发一次请求）
+        calls.clear()
+        with mock.patch("facet.gateway.server.open_with_proxy", side_effect=opener):
+            with mock.patch.object(app, "record_usage"):
+                app._forward(h, OPENAI, channel, "wire-a", body, 0, False)
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("reasoning", calls[0])
+
+    def test_unrelated_400_does_not_retry(self):
+        app = App(load_config(write_config(BASE)))
+        channel = app.config.channel("plan-a")
+        err = HTTPError(channel.base_url, 400, "bad", {},
+                        io.BytesIO(b'{"error":{"message":"bad model"}}'))
+        calls = []
+
+        def opener(*a, **k):
+            calls.append(1)
+            raise err
+
+        with mock.patch("facet.gateway.server.open_with_proxy", side_effect=opener):
+            status, reason, _ = app._forward(
+                None, OPENAI, channel, "wire-a", {"messages": []}, 0, False)
+        self.assertEqual(status, 400)
+        self.assertEqual(len(calls), 1)
+
+    def test_channel_first_byte_timeout_override(self):
+        raw = json.loads(json.dumps(BASE))
+        raw["channels"][0]["first_byte_timeout"] = 45
+        config = parse_config(raw)
+        self.assertEqual(config.channel("plan-a").first_byte_timeout, 45)
+        raw["channels"][0]["first_byte_timeout"] = 0
+        self.assertEqual(parse_config(raw).channel("plan-a").first_byte_timeout, 0)
+
+
 class ModelScopedFailureTests(unittest.TestCase):
     """HTTP failures: a model allowance cools that model, billing the channel."""
 
@@ -939,6 +1029,17 @@ class MergeSecretsTests(unittest.TestCase):
         new = {"channels": [{"name": "plan-a", "base_url": "http://y"}]}
         merged = merge_secrets(new, old)["channels"][0]
         self.assertNotIn("reasoning_effort", merged)
+
+    def test_first_byte_timeout_survives_editor_save(self):
+        old = {"channels": [{"name": "plan-a", "base_url": "http://x",
+                             "first_byte_timeout": 60, "api_key": "sk-old"}]}
+        new = {"channels": [{"name": "plan-a", "base_url": "http://x"}]}
+        merged = merge_secrets(new, old)["channels"][0]
+        self.assertEqual(merged["first_byte_timeout"], 60)
+        # 显式提交 0（恢复跟随全局）必须生效，不被旧值覆盖
+        new["channels"][0]["first_byte_timeout"] = 0
+        merged = merge_secrets(new, old)["channels"][0]
+        self.assertEqual(merged["first_byte_timeout"], 0)
 
 
 class EmbeddingRoutingTests(unittest.TestCase):
