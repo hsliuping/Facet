@@ -304,6 +304,29 @@ OpenAI 兼容端点族（`/v1/chat/completions`、`/v1/responses`、`/v1/embeddi
 
 也接受上游原始模型名（如 `deepseek-v3.2`）——命中哪个渠道由路由表决定。
 
+客户端固定发送某个上游没有的模型名时（典型如 Claude Code 发送
+`claude-opus-5-5`），可在「模型接入 → 模型策略 → 自有模型名」把名字映射到
+`default` 链（等价于配置 `models.branded`），请求即按内部调度挑选可用渠道，
+不会因「上游没有这个模型」而报错：
+
+```json
+"models": {
+  "branded": {
+    "claude-opus-5-5": "default",
+    "claude-sonnet-5": "default",
+    "claude-opus-4-5": "default",
+    "claude-haiku-4-5": "default",
+    "claude-sonnet-4-5": "default",
+    "claude-haiku-5-5": "default"
+  },
+  "fallback_unknown": false
+}
+```
+
+两条约束：自有模型名不能与任何渠道 `models` 的显式键重名（停用渠道也算，
+冲突会被配置校验拒绝，需先清掉陈旧映射）；未配别名的未知名字在
+`fallback_unknown: false` 下仍如实拒绝。
+
 ### 会话粘滞
 
 请求带 `X-Session-Id` 头（或请求体 `user` / `metadata.user_id` 字段）即启用

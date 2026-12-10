@@ -70,6 +70,20 @@ curl -s http://127.0.0.1:8787/v1/models \
 
 如果客户端会自行校验响应中的模型名，建议保持回退关闭，并使用明确的 `facet-auto` / `facet-agent` 或具体模型名。
 
+Claude Code 等客户端会固定发送 `claude-opus-5-5`、`claude-sonnet-4-5` 这类
+模型名。若渠道里没有（或已停用）对应上游，不要打开未知模型回退，而是在
+「模型接入 → 模型策略 → 自有模型名」逐行添加 `模型名=default`：
+
+```text
+claude-opus-5-5=default
+claude-sonnet-5=default
+claude-sonnet-4-5=default
+claude-haiku-5-5=default
+```
+
+这些名字随后按 `default` 链内部调度，其余未知名字仍被拒绝。注意别名不能与
+渠道显式模型键重名；停用渠道里残留的旧映射要先清理，否则会提示冲突。
+
 ### 4.3 指定路由链
 
 对支持自定义请求头的 SDK，可增加：

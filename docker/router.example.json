@@ -21,7 +21,9 @@
   "models": {
     "branded": {
       "facet-auto": "default",
-      "facet-cheap": "cheap"
+      "facet-cheap": "cheap",
+      "claude-opus-5-5": "default",
+      "claude-sonnet-5": "default"
     },
     "fallback_unknown": true,
     "fallback_route": "default"

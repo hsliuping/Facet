@@ -184,6 +184,10 @@
 `facet-free`、`auto:` / `facet:` 前缀、branded 映射）。老配置想保留「未知名字也
 按链调度」的旧行为，显式写 `"fallback_unknown": true`。
 
+branded 不限于内置名：把客户端固定发送、而渠道未提供的模型名（如
+`claude-opus-5-5`）映射到 `default`，即可让这类请求走内部调度而不触发未知
+模型拒绝；校验要求键不能与任何渠道的显式模型名重名（停用渠道同样计入）。
+
 `env:` 密钥机制在 `core.resolve_secret`：`env:VAR` 前缀查环境变量，缺失解析为 None；
 listen key / 渠道 key / 代理 / webhook 均经此解析，密钥不落配置文件。
 
