@@ -395,6 +395,16 @@ class ModelConsoleTests(unittest.TestCase):
         self.assertIn("function renderModels()", js)
         self.assertIn("syncModelPolicy", js)
 
+    def test_console_matches_backend_default_reject_unknown(self):
+        # 回归：前端曾把缺失的 fallback_unknown 补成 true，且把 undefined
+        # 渲染为勾选，导致老配置在控制台保存一次就被静默改成内部调度。
+        from facet.gateway.ui import STATIC_DIR
+        js = (STATIC_DIR / "app.js").read_text(encoding="utf-8")
+        self.assertIn(
+            "c.models.fallback_unknown = false", js)
+        self.assertIn(
+            "$('set-fallback').checked = p.fallback_unknown === true;", js)
+
 
 if __name__ == "__main__":
     unittest.main()

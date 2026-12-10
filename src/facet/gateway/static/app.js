@@ -353,7 +353,9 @@ function normalizeConfig() {
   c.defaults = c.defaults || {};
   c.models = c.models || {};
   c.models.branded = c.models.branded || {};
-  if (c.models.fallback_unknown === undefined) c.models.fallback_unknown = true;
+  // 与后端 ModelPolicy 默认值保持一致：缺省 false = 未映射的显式模型名
+  // 直接拒绝，绝不悄悄换成别的模型。只有用户显式开启才做内部调度。
+  if (c.models.fallback_unknown === undefined) c.models.fallback_unknown = false;
   c.models.fallback_route = c.models.fallback_route || 'default';
 }
 
@@ -4085,7 +4087,7 @@ function renderModels() {
   const p = state.config.models || {};
   $('set-branded').value = Object.entries(p.branded || {})
     .map(([name, hint]) => name + '=' + hint).join('\n');
-  $('set-fallback').checked = p.fallback_unknown !== false;
+  $('set-fallback').checked = p.fallback_unknown === true;
   $('set-fallback-route').value = p.fallback_route || 'default';
   renderPolicyErrors([]);
   renderExactModels();
