@@ -515,13 +515,22 @@ class GatewayE2ETests(unittest.TestCase):
             body["user"] = session
         if route:
             headers["X-Route"] = route
+        before = len(self.audit_rows())
         req = Request(self.base + "/v1/chat/completions",
                       data=json.dumps(body).encode(), headers=headers, method="POST")
         with urlopen(req, timeout=15) as response:
             data = json.loads(response.read())
-            return response.status, data["choices"][0]["message"]["content"]
+            status, content = response.status, data["choices"][0]["message"]["content"]
+        # 审计行由服务端线程在响应发出后落盘，慢机器上会晚于客户端返回，
+        # 轮询等新行出现再返回，避免 rows[-1] 读到上一条请求的记录。
+        deadline = time.time() + 5
+        while len(self.audit_rows()) <= before and time.time() < deadline:
+            time.sleep(0.02)
+        return status, content
 
     def audit_rows(self):
+        if not self.audit_path.exists():
+            return []
         return [json.loads(line) for line in self.audit_path.read_text(
             encoding="utf-8").splitlines() if line.strip()]
 
