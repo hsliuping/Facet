@@ -501,7 +501,7 @@ class GatewayE2ETests(unittest.TestCase):
 
         app._classifier_transport = broken  # type: ignore[method-assign]
         try:
-            status, content = self.chat("另一个用于验证共享渠道冷却的长消息", "cooldown-session")
+            status, content, _ = self.chat("另一个用于验证共享渠道冷却的长消息", "cooldown-session")
             self.assertEqual((status, content), (200, "main-a-wire"))
             self.assertEqual(app.store.states["main-a"].cooldown_until, before)
         finally:
@@ -515,18 +515,25 @@ class GatewayE2ETests(unittest.TestCase):
             body["user"] = session
         if route:
             headers["X-Route"] = route
-        before = len(self.audit_rows())
+        before = len([r for r in self.audit_rows() if r.get("api") == "chat"])
         req = Request(self.base + "/v1/chat/completions",
                       data=json.dumps(body).encode(), headers=headers, method="POST")
         with urlopen(req, timeout=15) as response:
             data = json.loads(response.read())
             status, content = response.status, data["choices"][0]["message"]["content"]
-        # 审计行由服务端线程在响应发出后落盘，慢机器上会晚于客户端返回，
-        # 轮询等新行出现再返回，避免 rows[-1] 读到上一条请求的记录。
+        # 审计行由服务端线程在响应发出后落盘，慢机器上会晚于客户端返回。
+        # 轮询直到本次新增的 chat 行出现且连续两次读数稳定，避免读到上一条
+        # 请求（或半写入）的记录；返回本次新增的 chat 行，测试按内容断言。
         deadline = time.time() + 5
-        while len(self.audit_rows()) <= before and time.time() < deadline:
+        last = -1
+        while time.time() < deadline:
+            chats = [r for r in self.audit_rows() if r.get("api") == "chat"]
+            if len(chats) > before and len(chats) == last:
+                return status, content, chats[before:]
+            last = len(chats)
             time.sleep(0.02)
-        return status, content
+        chats = [r for r in self.audit_rows() if r.get("api") == "chat"]
+        return status, content, chats[before:]
 
     def audit_rows(self):
         if not self.audit_path.exists():
@@ -535,9 +542,9 @@ class GatewayE2ETests(unittest.TestCase):
             encoding="utf-8").splitlines() if line.strip()]
 
     def test_shadow_then_on_and_failure_bypass(self):
-        status, content = self.chat("请为 parse 函数编写单元测试", "shadow-session")
+        status, content, rows = self.chat("请为 parse 函数编写单元测试", "shadow-session")
         self.assertEqual((status, content), (200, "main-a-wire"))
-        rows = [r for r in self.audit_rows() if r.get("api") == "chat"]
+        self.assertTrue(rows, "本次请求的审计行应已落盘")
         self.assertEqual(rows[-1]["intent_status"], "success")
         self.assertEqual(rows[-1]["intent_route"], "cheap")
         self.assertTrue(rows[-1]["route_source"].startswith("intent_shadow:"))
@@ -547,18 +554,18 @@ class GatewayE2ETests(unittest.TestCase):
         raw = json.loads(self.config_path.read_text(encoding="utf-8"))
         raw["models"]["intent"]["mode"] = "on"
         app.apply_config(raw, persist=True)
-        status, content = self.chat("请修复另一个模块里的失败测试", "on-session")
+        status, content, rows = self.chat("请修复另一个模块里的失败测试", "on-session")
         self.assertEqual((status, content), (200, "main-b-wire"))
-        rows = [r for r in self.audit_rows() if r.get("api") == "chat"]
+        self.assertTrue(rows, "本次请求的审计行应已落盘")
         self.assertEqual(rows[-1]["route"], "cheap")
         self.assertTrue(rows[-1]["route_source"].startswith("intent_on:"))
 
         self.c.class_status = 500  # type: ignore[attr-defined]
         # 清除熔断，确保本次真的走到失败上游；失败后主请求仍走 default。
         app.intent_router._circuit_until = 0.0
-        status, content = self.chat("第三个不同的长消息用于验证故障旁路", "fail-session")
+        status, content, rows = self.chat("第三个不同的长消息用于验证故障旁路", "fail-session")
         self.assertEqual((status, content), (200, "main-a-wire"))
-        rows = [r for r in self.audit_rows() if r.get("api") == "chat"]
+        self.assertTrue(rows, "本次请求的审计行应已落盘")
         self.assertIn(rows[-1]["intent_status"], ("error", "upstream_error"))
         self.assertNotIn("请为 parse 函数编写单元测试",
                          self.audit_path.read_text(encoding="utf-8"))
