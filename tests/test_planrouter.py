@@ -18,8 +18,8 @@ from facet.gateway.core import (OPENAI, ANTHROPIC, FREE_CHANNEL_MACRO, StateStor
                              load_config, open_with_proxy, parse_cooldown,
                              parse_config, vision_wire, wire_model)
 from facet.gateway.keys import KeyStore, normalize_limits
-from facet.gateway.server import (App, HealthProber, merge_secrets,
-                                  unsupported_upstream_params,
+from facet.gateway.server import (App, HealthProber, _SSEEventInspector,
+                                  merge_secrets, unsupported_upstream_params,
                                   drop_unsupported_params)
 
 BASE = {
@@ -1517,6 +1517,42 @@ class KeyTests(unittest.TestCase):
         self.assertFalse(app.member_usage(7)["users"][0]["enabled"])
 
 
+class SSEInspectorTests(unittest.TestCase):
+    def test_error_across_chunks_and_openai_empty_answer(self):
+        inspector = _SSEEventInspector(OPENAI)
+        payload = b'data: {"error":{"message":"context too long"}}\n\n'
+        inspector.feed(payload[:19])
+        self.assertEqual(inspector.error, "")
+        inspector.feed(payload[19:])
+        self.assertIn("context too long", inspector.error)
+
+        empty = _SSEEventInspector(OPENAI)
+        empty.feed(b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n')
+        empty.feed(b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
+        empty.finish()
+        self.assertTrue(empty.empty_answer)
+        self.assertFalse(empty.has_content)
+
+        usage_only = _SSEEventInspector(OPENAI)
+        usage_only.feed(SSE_USAGE_7)
+        usage_only.finish()
+        self.assertFalse(usage_only.empty_answer)
+        self.assertTrue(usage_only.saw_usage)
+
+    def test_text_thinking_and_tool_deltas_are_content(self):
+        for protocol, event in (
+            (OPENAI, {"choices": [{"delta": {"content": "hi"}}]}),
+            (ANTHROPIC, {"type": "content_block_delta",
+                         "delta": {"type": "thinking_delta", "thinking": "..."}}),
+            (ANTHROPIC, {"type": "content_block_delta",
+                         "delta": {"type": "input_json_delta",
+                                   "partial_json": "{"}}),
+        ):
+            inspector = _SSEEventInspector(protocol)
+            inspector.feed(("data: " + json.dumps(event) + "\n\n").encode())
+            self.assertTrue(inspector.has_content)
+
+
 class _StreamResp:
     """Fake upstream response yielding prepared chunks and tracking close()."""
 
@@ -1614,6 +1650,57 @@ class StreamCancelTests(unittest.TestCase):
         args, kwargs = rec.call_args
         self.assertEqual(args, ("plan-a", True, 7))  # only the relayed chunk
         self.assertEqual(kwargs["input_tokens"], 5)
+
+    def test_sse_error_before_content_returns_failover(self):
+        resp = _StreamResp([
+            b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n',
+            b'data: {"error":{"message":"upstream exploded"}}\n\n',
+        ])
+        h = _DropHandler(fail_after=99)
+        with mock.patch("facet.gateway.server.open_upstream", return_value=resp), \
+                mock.patch.object(self.app, "record_usage"):
+            result = self.app._forward(
+                h, OPENAI, self.channel, "wire-a",
+                {"model": "auto", "stream": True, "messages": []},
+                0, False, {}, {})
+        self.assertEqual(result[:2], (502, "upstream_sse_error"))
+        self.assertFalse(hasattr(h, "status"))
+        self.assertTrue(resp.closed)
+
+    def test_empty_finished_stream_returns_failover(self):
+        resp = _StreamResp([
+            b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n',
+            b'data: [DONE]\n\n',
+        ])
+        h = _DropHandler(fail_after=99)
+        with mock.patch("facet.gateway.server.open_upstream", return_value=resp), \
+                mock.patch.object(self.app, "record_usage"):
+            result = self.app._forward(
+                h, OPENAI, self.channel, "wire-a",
+                {"model": "auto", "stream": True, "messages": []},
+                0, False, {}, {})
+        self.assertEqual(result[:2], (502, "empty_stream"))
+        self.assertFalse(hasattr(h, "status"))
+
+    def test_sse_error_after_content_is_explicit_and_not_done(self):
+        resp = _StreamResp([
+            SSE_DELTA,
+            b'data: {"error":{"message":"later failure"}}\n\n',
+        ])
+        h = _DropHandler(fail_after=99)
+        delivery = {}
+        with mock.patch("facet.gateway.server.open_upstream", return_value=resp):
+            result = self.app._forward(
+                h, OPENAI, self.channel, "wire-a",
+                {"model": "auto", "stream": True, "messages": []},
+                0, False, {}, delivery)
+        self.assertIsNone(result)
+        self.assertTrue(delivery["headers_sent"])
+        self.assertIn("upstream_sse_error", delivery["relay_error"])
+        raw = b"".join(h.sent)
+        self.assertIn(b'"code": "upstream_sse_error"', raw)
+        self.assertIn(b"later failure", raw)
+        self.assertNotIn(b"data: [DONE]", raw)
 
     def test_tail_write_disconnect_still_records_usage(self):
         # The adapter tail write used to sit outside the try block: a second

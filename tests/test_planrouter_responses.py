@@ -74,6 +74,21 @@ class Upstream(BaseHTTPRequestHandler):
         self.server.seen.append(body)  # type: ignore[attr-defined]
         self.server.paths.append(self.path)  # type: ignore[attr-defined]
         mode = self.server.mode  # type: ignore[attr-defined]
+        if mode in ("sse_error_a", "empty_a") and body.get("model") == "wire-a":
+            if mode == "sse_error_a":
+                data = (b'data: {"choices":[{"delta":{"role":"assistant"}}]}\n\n'
+                        b'data: {"error":{"message":"vendor stream rejected"}}\n\n')
+            else:
+                data = (b'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n'
+                        b'data: [DONE]\n\n')
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+        if mode in ("sse_error_a", "empty_a"):
+            mode = "stream"  # the healthy sibling answers as a normal SSE stream
         if (mode in ("balance", "429") and body.get("model") == "wire-b"
                 and getattr(self.server, "wire_b_healthy", False)):
             # plan-b is a healthy sibling channel: only plan-a's wire model
@@ -600,6 +615,38 @@ class ResponsesGatewayTests(GatewayHarness):
                           ("plan-a", "network_error", 502)])
         self.assertEqual([e["reason"] for e in entries[1:]],
                          ["transient_network"] * 2)
+
+    def test_sse_error_fails_over_before_client_headers(self):
+        self.upstream.mode = "sse_error_a"
+        status, raw = self.request(
+            "POST", "/v1/chat/completions",
+            {"model": "auto", "stream": True,
+             "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(status, 200)
+        self.assertIn(b'"content":"forty-"', raw)
+        self.assertIn(b'"content":"two!"', raw)
+        self.assertIn(b"data: [DONE]", raw)
+        entries = self.audit()
+        self.assertEqual(entries[0]["channel"], "plan-b")
+        self.assertEqual(entries[0]["status"], "ok")
+        failed = next(e for e in entries if e["channel"] == "plan-a")
+        self.assertEqual(failed["status"], "upstream_error")
+        self.assertEqual(failed["reason"], "upstream_sse_error")
+        self.assertGreater(failed["cooldown_seconds"], 0)
+
+    def test_empty_finished_stream_fails_over_before_client_headers(self):
+        self.upstream.mode = "empty_a"
+        status, raw = self.request(
+            "POST", "/v1/chat/completions",
+            {"model": "auto", "stream": True,
+             "messages": [{"role": "user", "content": "hi"}]})
+        self.assertEqual(status, 200)
+        self.assertIn(b'"content":"forty-"', raw)
+        self.assertIn(b"data: [DONE]", raw)
+        entries = self.audit()
+        failed = next(e for e in entries if e["channel"] == "plan-a")
+        self.assertEqual(failed["reason"], "empty_stream")
+        self.assertEqual(failed["status"], "upstream_error")
 
     def test_stream_cut_mid_response_tells_the_client_and_cools_the_channel(self):
         self.upstream.mode = "stream_truncated"

@@ -310,6 +310,14 @@ class UpstreamStreamError(Exception):
         self.exc = exc
 
 
+class UpstreamSSEError(Exception):
+    """A 200 stream carried an upstream error or no usable response content."""
+
+    def __init__(self, detail: str, *, empty: bool = False):
+        self.empty = empty
+        super().__init__(detail[:300])
+
+
 def _read_upstream(resp, size: int) -> bytes:
     """Read the upstream body, naming transport failures as the vendor's.
 
@@ -331,7 +339,165 @@ def _read_upstream(resp, size: int) -> bytes:
     return data
 
 
-def _stream_error_event(protocol: str, responses: bool, message: str) -> bytes:
+def _sse_error_message(event) -> str:
+    """Extract a concise upstream error without retaining the response body."""
+    if not isinstance(event, dict) or not event.get("error"):
+        return ""
+    error = event.get("error")
+    if isinstance(error, dict):
+        message = error.get("message") or error.get("type") or error.get("code")
+    else:
+        message = error
+    if message is None or message == "":
+        message = event.get("message") or event.get("type") or "upstream stream error"
+    return str(message).replace("\r", " ").replace("\n", " ")[:300]
+
+
+def _sse_event_has_content(event, protocol: str) -> bool:
+    """True for text/thinking/tool output, not heartbeats or usage-only events."""
+    if not isinstance(event, dict):
+        return False
+    if protocol == ANTHROPIC:
+        kind = event.get("type")
+        if kind == "content_block_start":
+            block = event.get("content_block") or {}
+            # Empty text/thinking start events still carry no answer. A tool
+            # call block is actionable once its id/name are present.
+            if (isinstance(block, dict)
+                    and block.get("type") in ("tool_use", "server_tool_use")
+                    and bool(block.get("name"))):
+                return True
+        if kind == "content_block_delta":
+            delta = event.get("delta") or {}
+            if isinstance(delta, dict) and delta.get("type") in (
+                    "text_delta", "thinking_delta", "input_json_delta",
+                    "citations_delta"):
+                return True
+        # Fall through: some Anthropic-declared compatibility endpoints
+        # actually emit OpenAI-shaped choices chunks.
+    choices = event.get("choices")
+    if not isinstance(choices, list):
+        return False
+    for choice in choices:
+        if not isinstance(choice, dict):
+            continue
+        delta = choice.get("delta") or {}
+        message = choice.get("message") or {}
+        if not isinstance(delta, dict):
+            delta = {}
+        if not isinstance(message, dict):
+            message = {}
+        if any(delta.get(key) for key in ("content", "reasoning_content", "reasoning")):
+            return True
+        if message.get("content") or message.get("reasoning_content"):
+            return True
+        if delta.get("tool_calls") or message.get("tool_calls"):
+            return True
+        # Some compatible providers stream a final finish_reason without a
+        # content delta. It is still an empty answer and must not count.
+    return False
+
+
+class _SSEEventInspector:
+    """Incrementally parse upstream SSE for errors and visible output.
+
+    A chunk can contain several events and an event can straddle reads. Only
+    complete blank-line-delimited events are inspected. Non-SSE JSON bodies
+    are left to the existing relay/parsing path (``saw_event`` stays false).
+    """
+
+    def __init__(self, protocol: str):
+        self.protocol = protocol
+        self.buffer = b""
+        self.saw_event = False
+        self.saw_done = False
+        self.saw_finish = False
+        self.saw_usage = False
+        self.has_content = False
+        self.error = ""
+
+    @property
+    def empty_answer(self) -> bool:
+        """A finished OpenAI stream with no usable output."""
+        return (self.saw_event and not self.has_content
+                and (self.saw_done or self.saw_finish))
+
+    @property
+    def empty_at_eof(self) -> bool:
+        """Include a clean EOF after only role/preamble events.
+
+        A usage-only stream is allowed through: some providers omit content
+        when reporting metering, and truncated-body detection is handled
+        separately by ``_read_upstream``.
+        """
+        return (self.saw_event and not self.has_content
+                and (self.empty_answer or not self.saw_usage))
+
+    def feed(self, data: bytes) -> None:
+        self.buffer += data
+        while True:
+            match = re.search(br"\r?\n\r?\n", self.buffer)
+            if match is None:
+                # Bound memory for a vendor that never emits an event separator.
+                if len(self.buffer) > 1024 * 1024:
+                    self.buffer = self.buffer[-65536:]
+                return
+            block = self.buffer[:match.start()]
+            self.buffer = self.buffer[match.end():]
+            self._inspect_block(block)
+            if self.error:
+                return
+
+    def finish(self) -> None:
+        if self.buffer.strip():
+            self._inspect_block(self.buffer)
+            self.buffer = b""
+
+    def _inspect_block(self, block: bytes) -> None:
+        data_lines = []
+        event_type = ""
+        for raw_line in block.splitlines():
+            line = raw_line.strip()
+            if line.startswith(b"event:"):
+                event_type = line[6:].strip().decode("utf-8", "replace")
+            elif line.startswith(b"data:"):
+                data_lines.append(line[5:].strip())
+        if not data_lines:
+            return
+        payload = b"\n".join(data_lines).strip()
+        if not payload:
+            return
+        if payload == b"[DONE]":
+            self.saw_event = True
+            self.saw_done = True
+            return
+        try:
+            event = json.loads(payload)
+        except ValueError:
+            return
+        if not isinstance(event, dict):
+            return
+        self.saw_event = True
+        error = _sse_error_message(event)
+        if not error and event_type == "error":
+            error = "upstream returned an SSE error event"
+        if error:
+            self.error = error
+            return
+        if _sse_event_has_content(event, self.protocol):
+            self.has_content = True
+        if event.get("usage"):
+            self.saw_usage = True
+        if self.protocol == ANTHROPIC and event.get("type") == "message_start":
+            self.saw_usage = True
+        if self.protocol == OPENAI:
+            for choice in event.get("choices") or []:
+                if isinstance(choice, dict) and choice.get("finish_reason"):
+                    self.saw_finish = True
+
+
+def _stream_error_event(protocol: str, responses: bool, message: str,
+                        code: str = "stream_truncated") -> bytes:
     """SSE error event, in the client's protocol, for a stream cut mid-response.
 
     No terminal event follows it on purpose: a client that only watches for
@@ -346,7 +512,7 @@ def _stream_error_event(protocol: str, responses: bool, message: str) -> bytes:
                 "message": message, "param": None}
     else:
         body = {"error": {"message": message, "type": "upstream_error",
-                          "code": "stream_truncated", "param": None}}
+                          "code": code, "param": None}}
     line = json.dumps(body, ensure_ascii=False)
     prefix = "event: error\n" if protocol == ANTHROPIC or responses else ""
     return f"{prefix}data: {line}\n\n".encode("utf-8")
@@ -8908,6 +9074,37 @@ class App:
                     self.store.states[channel.name].mark_success(0, time.time(), wire)
                 self.store.record_score(channel.name, wire, 1)
                 return None
+            except UpstreamSSEError as exc:
+                detail = str(exc)
+                reason = "empty_stream" if exc.empty else "upstream_sse_error"
+                with self.store.lock:
+                    state = self.store.states[channel.name]
+                    state.last_error = f"{reason}: {detail}"
+                if delivery is not None:
+                    delivery["upstream_error"] = detail
+                if delivery.get("headers_sent"):
+                    # Bytes are already on the wire: no failover possible. Do
+                    # not synthesize a normal message_stop/[DONE] after an
+                    # upstream error; terminate with a protocol error instead.
+                    delivery["relay_error"] = f"{reason}: {detail}"
+                    if h is not None:
+                        h.close_connection = True
+                        try:
+                            h.wfile.write(_stream_error_event(
+                                protocol, isinstance(delivery.get("adapter"),
+                                                     ResponsesAdapter),
+                                f"upstream stream error on channel {channel.name} "
+                                f"({detail}); the response above may be incomplete",
+                                code=reason))
+                            h.wfile.flush()
+                        except (BrokenPipeError, ConnectionResetError, OSError):
+                            pass
+                    return None
+                with self.store.lock:
+                    state.mark_cooldown(30.0, reason, now, half_open=True)
+                self.record_usage(channel.name, False, model=wire, h=h)
+                self.store.record_score(channel.name, wire, -5)
+                return (502, reason, 30.0)
             except UpstreamStreamError as exc:
                 # The vendor answered and then dropped the body: an upstream
                 # transport failure, the same class as a 502 before the headers.
@@ -8998,13 +9195,48 @@ class App:
             # channel's protocol, so the SSE is converted incrementally into
             # the client's before (optionally) the responses adapter runs.
             converter = stream_converter(channel.protocol, protocol, model=wire)
+            inspector = _SSEEventInspector(channel.protocol)
             stream_tokens = stream_input = stream_cached = 0
             buffer = b""
             stopped = False
             try:
-                # Commit to this channel only once the vendor has produced a
-                # first byte: a 200 whose body never starts can still fail over.
-                chunk = _read_upstream(resp, 4096)
+                # Do not commit a 200 to the client until the stream carries
+                # actual content (text/thinking/tool output). Heartbeats,
+                # message_start and usage-only events must not prevent failover
+                # when the vendor then returns an SSE error or EOF empty.
+                prefetched = b""
+                content_type = (resp.headers.get("Content-Type") or "").lower()
+                while True:
+                    part = _read_upstream(resp, 4096)
+                    if not part:
+                        inspector.finish()
+                        if inspector.error:
+                            raise UpstreamSSEError(inspector.error)
+                        if channel.protocol == OPENAI and inspector.empty_at_eof:
+                            raise UpstreamSSEError(
+                                "upstream stream contained no text, thinking "
+                                "or tool output", empty=True)
+                        if not inspector.saw_event and "text/event-stream" in content_type:
+                            raise UpstreamSSEError(
+                                "upstream returned an empty event stream", empty=True)
+                        break
+                    prefetched += part
+                    inspector.feed(part)
+                    if inspector.error:
+                        raise UpstreamSSEError(inspector.error)
+                    if channel.protocol == OPENAI and inspector.empty_answer:
+                        raise UpstreamSSEError(
+                            "upstream stream contained no text, thinking or tool output",
+                            empty=True)
+                    if inspector.has_content or inspector.saw_usage:
+                        break
+                    if len(prefetched) > 8 * 1024 * 1024:
+                        # A pathological preamble without content: do not buffer
+                        # unbounded data. Once 8 MiB has arrived, commit rather
+                        # than risking memory growth; normal usage is tiny.
+                        break
+                chunk = prefetched
+                first_relay_chunk = True
                 if delivery is not None:
                     delivery["headers_sent"] = True
                 h.send_response(200)
@@ -9015,6 +9247,11 @@ class App:
                     h.send_header(key, value)
                 h.end_headers()
                 while chunk:
+                    if not first_relay_chunk:
+                        inspector.feed(chunk)
+                        if inspector.error:
+                            raise UpstreamSSEError(inspector.error)
+                    first_relay_chunk = False
                     outgoing = converter.feed(chunk) if converter is not None else chunk
                     if adapter is not None:
                         outgoing = adapter.feed(outgoing)
@@ -9031,6 +9268,13 @@ class App:
                     if len(buffer) > 65536:  # never parse an unbounded non-SSE line
                         buffer = b""
                     chunk = _read_upstream(resp, 4096)
+                inspector.finish()
+                if inspector.error:
+                    raise UpstreamSSEError(inspector.error)
+                if channel.protocol == OPENAI and inspector.empty_at_eof:
+                    raise UpstreamSSEError(
+                        "upstream stream ended without text, thinking or tool output",
+                        empty=True)
             except (BrokenPipeError, ConnectionResetError):
                 # The client hung up mid-stream: drop the upstream connection
                 # right away so the vendor stops generating instead of billing
@@ -9159,11 +9403,22 @@ class App:
         # _read_upstream 已把传输中断包装成 UpstreamStreamError，由 _forward
         # 的对应分支按瞬时网络故障冷却 + 切换处理。
         raw = b""
+        inspector = _SSEEventInspector(channel.protocol)
         while True:
             chunk = _read_upstream(resp, 4096)
             if not chunk:
                 break
             raw += chunk
+            inspector.feed(chunk)
+            if inspector.error:
+                raise UpstreamSSEError(inspector.error)
+        inspector.finish()
+        if inspector.error:
+            raise UpstreamSSEError(inspector.error)
+        if channel.protocol == OPENAI and inspector.empty_at_eof:
+            raise UpstreamSSEError(
+                "upstream stream contained no text, thinking or tool output",
+                empty=True)
         data = _aggregate_chat_stream(raw, wire)
         return self._relay_json(h, resp, data, protocol, channel, wire,
                                 delivery, adapter, extra,
