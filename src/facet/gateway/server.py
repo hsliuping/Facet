@@ -3298,6 +3298,25 @@ class App:
                 return subs.enrich(updated)
         raise ValueError(f"订阅不存在: {subscription_id}")
 
+    def set_subscription_reminder_muted(self, subscription_id: str,
+                                        muted: bool) -> dict:
+        """Mute/unmute renewal and low-quota reminders for one subscription.
+
+        Deliberately independent from expires_at blocking and channel enabled
+        state: silencing a noisy expired plan must not silently re-enable it.
+        """
+        for index, record in enumerate(self.subscriptions):
+            if record["id"] != subscription_id:
+                continue
+            updated = dict(record)
+            updated["reminder_muted"] = bool(muted)
+            updated = subs.normalize(updated)
+            self.subscriptions[index] = updated
+            if self.subscriptions_path:
+                subs.save_file(self.subscriptions_path, self.subscriptions)
+            return subs.enrich(updated)
+        raise ValueError(f"订阅不存在: {subscription_id}")
+
     # ------------------------------------------------------- vendor registry
     def save_provider(self, payload) -> dict:
         """Validate one vendor entry and persist it into the user overlay."""

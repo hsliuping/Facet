@@ -188,6 +188,32 @@ class SettingsAndBlockingTests(OpsFixture):
         self.assertTrue(channel["blocked"])
         self.assertIn("订阅已过期", channel["blocked_reason"])
 
+    def test_mute_reminder_keeps_expiry_block_and_can_unmute(self):
+        app = self.start([subscription(-2, ["plan-a"])])
+        sub_id = app.subscriptions[0]["id"]
+
+        status, _, payload = self.call(
+            "POST", f"/api/subscriptions/{sub_id}/reminder", {"muted": True})
+        self.assertEqual(status, 200, payload)
+        self.assertTrue(payload["subscription"]["reminder_muted"])
+        self.assertEqual(app.subscription_summary()["alerts"], [])
+        # 静音不等于删除/续费/启用：过期渠道仍然被阻断。
+        self.assertIn("plan-a", app.blocked_channels())
+        self.assertTrue(subs.load_file(self.subs_path)[0]["reminder_muted"])
+
+        status, _, payload = self.call(
+            "POST", f"/api/subscriptions/{sub_id}/reminder", {"muted": False})
+        self.assertEqual(status, 200)
+        self.assertFalse(payload["subscription"]["reminder_muted"])
+        self.assertEqual(len(app.subscription_summary()["alerts"]), 1)
+
+        status, _, payload = self.call(
+            "POST", f"/api/subscriptions/{sub_id}/reminder", {})
+        self.assertEqual(status, 400)
+        status, _, _ = self.call(
+            "POST", "/api/subscriptions/missing/reminder", {"muted": True})
+        self.assertEqual(status, 400)
+
 
 class UsageTests(OpsFixture):
     def test_recorder_series_and_persistence(self):

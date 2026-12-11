@@ -518,6 +518,26 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
         _json(h, 200, app.subscriptions_payload())
         return True
 
+    if path.startswith("/api/subscriptions/") and path.endswith("/reminder") and method == "POST":
+        subscription_id = unquote(path[len("/api/subscriptions/"):-len("/reminder")])
+        if not subscription_id or "/" in subscription_id:
+            _json(h, 400, {"error": {"message": "invalid subscription id"}})
+            return True
+        try:
+            payload = json.loads(raw) if raw else {}
+            if not isinstance(payload, dict) or not isinstance(payload.get("muted"), bool):
+                raise ValueError("body 必须包含布尔字段 muted")
+            record = app.set_subscription_reminder_muted(
+                subscription_id, payload["muted"])
+        except ValueError as exc:
+            _json(h, 400, {"error": {"message": str(exc)}})
+            return True
+        except OSError as exc:
+            _json(h, 500, {"error": {"message": f"cannot write subscriptions: {exc}"}})
+            return True
+        _json(h, 200, {"ok": True, "subscription": record})
+        return True
+
     if path.startswith("/api/subscriptions/") and path.endswith("/renew") and method == "POST":
         subscription_id = unquote(path[len("/api/subscriptions/"):-len("/renew")])
         if not subscription_id or "/" in subscription_id:

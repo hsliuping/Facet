@@ -87,6 +87,23 @@ class SubscriptionMathTests(unittest.TestCase):
         self.assertEqual(summary["alerts"][0]["account"], "账号 A")
         self.assertEqual(summary["alerts"][0]["days_left"], 3)
 
+    def test_muted_subscription_hides_alerts_only(self):
+        records = subs.normalize_all([
+            {"plan": "expired", "expires_at": "2026-11-01",
+             "reminder_muted": True, "channels": ["a"]},
+            {"plan": "expiring", "expires_at": (TODAY + timedelta(days=3)).isoformat(),
+             "remind_days": 7, "reminder_muted": True},
+            {"plan": "visible", "expires_at": (TODAY + timedelta(days=3)).isoformat(),
+             "remind_days": 7},
+        ])
+        summary = subs.summarize(records, on=TODAY)
+        self.assertEqual(summary["counts"]["expired"], 1)
+        self.assertEqual(summary["counts"]["expiring"], 2)
+        self.assertEqual(summary["muted"], 2)
+        self.assertEqual([a["plan"] for a in summary["alerts"]], ["visible"])
+        # 静音只影响提醒文案，不改变过期状态或后续阻断判定。
+        self.assertEqual(subs.enrich(records[0], TODAY)["status"], "expired")
+
     def test_expired_and_unknown_status(self):
         records = subs.normalize_all([
             {"vendor": "v", "plan": "p", "price": 10, "expires_at": "2026-11-01"},

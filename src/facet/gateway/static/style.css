@@ -436,6 +436,11 @@ footer { display: flex; justify-content: space-between; gap: 12px; color: var(--
 .banner .btn { margin-left: auto; }
 .banner .days { color: var(--warn); font-weight: 650; }
 .banner.critical .days { color: var(--bad); }
+.banner-mute {
+  border: 0; background: transparent; color: inherit; opacity: .62;
+  font-size: 11px; padding: 0 2px; cursor: pointer; text-decoration: underline;
+}
+.banner-mute:hover { opacity: 1; }
 
 .sub-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 18px; }
 .sub-summary .metric .value { font-size: 20px; }
@@ -474,6 +479,7 @@ footer { display: flex; justify-content: space-between; gap: 12px; color: var(--
 .tag.expiring { background: rgba(224, 166, 58, .14); color: var(--warn); }
 .tag.expired { background: rgba(242, 99, 107, .14); color: var(--bad); }
 .tag.unknown { background: rgba(138, 155, 176, .14); color: var(--muted); }
+.tag.muted { background: rgba(138, 155, 176, .14); color: var(--muted); margin-top: 3px; }
 .tag.free { background: rgba(63, 191, 120, .14); color: var(--ok); }
 .tag.paid { background: rgba(91, 157, 255, .16); color: var(--accent); }
 .tag.mixed { background: rgba(224, 166, 58, .14); color: var(--warn); }

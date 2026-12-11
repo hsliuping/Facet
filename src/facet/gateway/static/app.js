@@ -1209,15 +1209,18 @@ function renderBanner() {
   const items = alerts.map((a) => {
     const days = a.status === 'expired' ? `已过期 ${Math.abs(a.days_left)} 天` : `剩 ${a.days_left} 天`;
     const account = a.account_id || a.account || '—';
-    return `<span class="banner-item">${esc(a.vendor)} / ${esc(account)} / ${esc(a.plan)} · <span class="days">${days}</span></span>`;
+    return `<span class="banner-item">${esc(a.vendor)} / ${esc(account)} / ${esc(a.plan)} · <span class="days">${days}</span> <button type="button" class="banner-mute" data-mute-sub="${esc(a.id)}" title="不再提醒这条订阅；不影响过期阻断和渠道启停">停用提醒</button></span>`;
   }).join('') + quotaAlerts.map((a) =>
-    `<span class="banner-item">${esc(a.vendor)} / ${esc(a.account_id || a.account || '—')} / ${esc(a.plan)} · <span class="days">额度仅剩 ${esc(a.quota_remaining)} ${esc(a.quota_unit)}</span></span>`).join('');
+    `<span class="banner-item">${esc(a.vendor)} / ${esc(a.account_id || a.account || '—')} / ${esc(a.plan)} · <span class="days">额度仅剩 ${esc(a.quota_remaining)} ${esc(a.quota_unit)}</span> <button type="button" class="banner-mute" data-mute-sub="${esc(a.id)}" title="不再提醒这条订阅；不影响过期阻断和渠道启停">停用提醒</button></span>`).join('');
   el.innerHTML = `<div class="banner ${critical ? 'critical' : ''}">
     <span class="banner-title">${critical ? '有套餐已过期' : '套餐与额度提醒'}</span>
     <span class="banner-items">${items}</span>
     <button class="btn small" id="banner-view">查看订阅</button>
   </div>`;
   $('banner-view').onclick = () => switchPage('subscriptions');
+  el.querySelectorAll('button[data-mute-sub]').forEach((btn) => {
+    btn.onclick = () => setSubReminderMuted(btn.dataset.muteSub, true, btn);
+  });
 }
 
 // First start: the seed config ships without a management password, so the
@@ -2175,6 +2178,7 @@ function renderSubscriptions() {
     ['生效中', counts.active ?? 0, 'ok'],
     ['即将到期', counts.expiring ?? 0, counts.expiring ? 'warn' : ''],
     ['已过期', counts.expired ?? 0, counts.expired ? 'warn' : ''],
+    ['已静音提醒', summary.muted ?? 0, ''],
     ['每月等效成本', cost, ''],
   ];
   $('sub-summary').innerHTML = metrics.map(([label, value, cls]) =>
@@ -2194,12 +2198,13 @@ function renderSubscriptions() {
       <td>${esc(r.started_at) || '—'}</td>
       <td>${esc(r.expires_at) || '—'}</td>
       <td class="days-left ${esc(r.status)}">${days}</td>
-      <td><span class="tag ${esc(r.status)}">${labels[r.status] || r.status}</span></td>
+      <td><span class="tag ${esc(r.status)}">${labels[r.status] || r.status}</span>${r.reminder_muted ? '<br><span class="tag muted" title="到期/额度提醒已静音；过期阻断与渠道启停不受影响">提醒已停用</span>' : ''}</td>
       <td>${r.auto_renew ? '是' : '否'}</td>
       <td class="${r.low_quota ? 'quota-low' : 'sub-note'}">${planQuotaCell(r)}</td>
       <td class="sub-note">${esc((r.channel_names || r.channels || []).join(', ')) || '—'}</td>
       <td>
         <button class="btn small" data-action="renew" data-id="${esc(r.id)}">续费</button>
+        <button class="btn small ghost" data-action="mute-sub" data-id="${esc(r.id)}" data-muted="${r.reminder_muted ? '1' : '0'}">${r.reminder_muted ? '开启提醒' : '停用提醒'}</button>
         <button class="btn small ghost" data-action="edit-sub" data-id="${esc(r.id)}">编辑</button>
         <button class="btn small danger" data-action="delete-sub" data-id="${esc(r.id)}">删除</button>
       </td>
@@ -2356,6 +2361,7 @@ function openSubEditor(index) {
         ${field('开始日期', 'started_at', r.started_at, { type: 'date' })}
         ${field('到期日期', 'expires_at', r.expires_at, { type: 'date' })}
         <div class="field"><label class="check"><input type="checkbox" name="auto_renew" ${r.auto_renew ? 'checked' : ''}> 已开启自动续费</label></div>
+        <div class="field"><label class="check"><input type="checkbox" name="reminder_muted" ${r.reminder_muted ? 'checked' : ''}> 停用到期/额度提醒</label><small class="hint">只静音提醒；过期渠道阻断和渠道启停不变</small></div>
         ${field('本周期总额度', 'quota_limit', r.quota_limit ?? '', { type: 'number' })}
         ${field('已用额度', 'quota_used', r.quota_used ?? '', { type: 'number' })}
         <div class="field"><label for="f-quota_unit">额度单位</label><select id="f-quota_unit" name="quota_unit">
@@ -2409,6 +2415,7 @@ async function saveSubEditor() {
       billing_cycle: val('billing_cycle'), started_at: val('started_at'),
       expires_at: val('expires_at'), remind_days: Number(val('remind_days') || 7),
       auto_renew: f.elements.namedItem('auto_renew').checked,
+      reminder_muted: f.elements.namedItem('reminder_muted').checked,
       channels: pickedChannels(f),
       quota_limit: val('quota_limit') === '' ? null : Number(val('quota_limit')),
       quota_used: val('quota_used') === '' ? null : Number(val('quota_used')),
@@ -2485,6 +2492,23 @@ function openRenewModal(id) {
     } catch (err) { toast(err.message, 'bad'); }
     finally { if (submitBtn) submitBtn.disabled = false; }
   };
+}
+
+async function setSubReminderMuted(id, muted, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    await api('/api/subscriptions/' + encodeURIComponent(id) + '/reminder', {
+      method: 'POST', body: { muted },
+    });
+    if (state.subs) await loadSubscriptions();
+    await loadState();
+    toast(muted
+      ? '已停用这条订阅的到期/额度提醒；过期阻断和渠道启停未改变'
+      : '已恢复这条订阅的到期/额度提醒');
+  } catch (err) {
+    toast('更新提醒设置失败：' + err.message, 'bad');
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function deleteSub(id) {
@@ -8002,6 +8026,9 @@ function bindEvents() {
     if (!b) return;
     const id = b.dataset.id;
     if (b.dataset.action === 'renew') openRenewModal(id);
+    if (b.dataset.action === 'mute-sub') {
+      setSubReminderMuted(id, b.dataset.muted !== '1', b);
+    }
     if (b.dataset.action === 'delete-sub') deleteSub(id);
     if (b.dataset.action === 'edit-sub') {
       const index = state.subs.subscriptions.findIndex((x) => x.id === id);

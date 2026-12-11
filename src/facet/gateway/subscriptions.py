@@ -113,6 +113,9 @@ def normalize(record: dict) -> dict:
         "started_at": started.isoformat() if started else "",
         "expires_at": expires.isoformat() if expires else "",
         "auto_renew": bool(record.get("auto_renew", False)),
+        # 只静音该订阅的到期/额度提醒；过期阻断仍按 expires_at 生效，
+        # 渠道是否启用也仍由 channels[].enabled 单独控制。
+        "reminder_muted": bool(record.get("reminder_muted", False)),
         "remind_days": remind_days,
         "channels": channels,
         "quota_limit": quota_limit,
@@ -209,6 +212,7 @@ def summarize(records: list[dict], on: date | None = None,
         lambda record: str(record.get("vendor") or record.get("plan") or ""))
     enriched = [enrich(record, on) for record in records]
     counts = {key: 0 for key in ("active", "expiring", "expired", "unknown")}
+    muted = 0
     monthly_cost: dict[str, float] = {}
     # Group by account_id (fall back to account string if account_id empty)
     account_groups: dict[str, list[dict]] = {}
@@ -216,6 +220,9 @@ def summarize(records: list[dict], on: date | None = None,
         aid = record.get("account_id") or record.get("account") or ""
         account_groups.setdefault(aid, []).append(record)
         counts[record["status"]] += 1
+        if record.get("reminder_muted") and (
+                record["status"] in ("expiring", "expired") or record.get("low_quota")):
+            muted += 1
         equivalent = record["monthly_equivalent"]
         if equivalent and record["status"] != "expired":
             code = equivalent["currency"]
@@ -223,7 +230,7 @@ def summarize(records: list[dict], on: date | None = None,
     alerts = []
     for aid, recs in account_groups.items():
         for r in recs:
-            if r["status"] in ("expiring", "expired"):
+            if r["status"] in ("expiring", "expired") and not r.get("reminder_muted"):
                 alerts.append({
                     "id": r["id"], "vendor": label(r), "account_id": aid,
                     "account": r.get("account", ""),
@@ -246,7 +253,7 @@ def summarize(records: list[dict], on: date | None = None,
     quota_alerts = []
     for aid, recs in account_groups.items():
         for r in recs:
-            if r.get("low_quota"):
+            if r.get("low_quota") and not r.get("reminder_muted"):
                 quota_alerts.append({
                     "id": r["id"], "vendor": label(r), "account_id": aid,
                     "account": r.get("account", ""),
@@ -257,6 +264,7 @@ def summarize(records: list[dict], on: date | None = None,
         "today": on.isoformat(),
         "total": len(enriched),
         "counts": counts,
+        "muted": muted,
         "monthly_cost": monthly_cost,
         "alerts": alerts,
         "quota_alerts": quota_alerts,
