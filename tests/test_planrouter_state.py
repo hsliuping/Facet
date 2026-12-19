@@ -81,6 +81,24 @@ class RoundRobinTests(unittest.TestCase):
         self.assertEqual(self.pick("s2"), ["b", "a", "c"])
         self.assertEqual(self.store.rr_cursor.get("openai:default"), 1)
 
+    def test_disabled_channel_does_not_consume_rotation_slot(self):
+        # 同优先级链里混着停用渠道：轮转位只应落在启用渠道上，否则停用渠道
+        # 挤占轮次、被跳过后，同周期内的启用渠道会被重复选中。
+        raw = rotation_config()
+        raw["channels"].append(
+            {"name": "d", "protocol": "openai", "base_url": "http://127.0.0.1:9205",
+             "models": {"auto": "model-d"}})
+        raw["channels"][1]["enabled"] = False  # b 与 a 同优先级，停用
+        raw["routes"][0]["channels"] = ["a", "b", "c", "d"]
+        store = StateStore(parse_config(raw))
+        firsts = []
+        for i in range(4):
+            picked, _ = store.pick("openai", "default", "some-model",
+                                   f"s{i}", now=1000.0)
+            firsts.append(picked[0][0].name)
+        self.assertEqual(firsts, ["a", "d", "a", "d"])
+        self.assertEqual(store.rr_cursor.get("openai:default"), 2)
+
     def test_single_tier_channel_is_untouched(self):
         raw = rotation_config()
         raw["routes"][0]["channels"] = ["a", "c"]

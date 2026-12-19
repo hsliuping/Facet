@@ -1807,7 +1807,7 @@ class StateStore:
             return ordered
         positions = [i for i, name in enumerate(ordered)
                      if (c := self.config.channel(name)) is not None
-                     and c.priority == head.priority]
+                     and c.enabled and c.priority == head.priority]
         if len(positions) < 2:
             self.last_rotate = ""
             return ordered
