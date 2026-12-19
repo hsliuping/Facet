@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import time
 from unittest import mock
@@ -18,8 +18,11 @@ from unittest import mock
 from facet.gateway.core import parse_config
 from facet.gateway.server import (
     App,
+    _plan_effective_remaining,
+    _plan_exhausted_cooldown,
     _plan_window_remaining,
     _plan_window_remaining_detail,
+    _remaining_days,
 )
 
 # Expiry fixtures are relative to today: hardcoded calendar dates rot as the
@@ -520,6 +523,62 @@ class DrainOrderTests(unittest.TestCase):
         app0 = App(parse_config(raw))
         self.assertTrue(app0._in_drain_window(now + 400 * day, now=now))
         self.assertTrue(app0._in_drain_window(now - day, now=now))
+
+
+    def test_effective_remaining_and_exhausted_cooldown_helpers(self):
+        plan = {"windows": [
+            {"level": "monthly", "percent": 20, "reset_ts": 900},
+            {"level": "weekly", "percent": 100, "reset_ts": 800},
+        ]}
+        # 瓶颈窗口决定真实可用量：月度还剩 20% 但周窗口烧尽 → 0。
+        self.assertEqual(_plan_effective_remaining(plan), (0.0, "weekly"))
+        self.assertIsNone(_plan_effective_remaining({"windows": []}))
+        self.assertEqual(_plan_exhausted_cooldown(plan, 500.0), (300.0, "weekly"))
+        # reset 已过或超出可信上限 → 不冷却。
+        self.assertEqual(_plan_exhausted_cooldown(plan, 800.0), (0.0, ""))
+        far = {"windows": [{"level": "weekly", "percent": 100,
+                            "reset_ts": 10_000_000}]}
+        self.assertEqual(_plan_exhausted_cooldown(far, 0.0), (0.0, ""))
+
+    def test_bottleneck_window_blocks_drain_and_cools_channel(self):
+        # 月窗口还剩 20%（临期、在窗口内），但周窗口已烧满且 reset 在未来：
+        # 瓶颈剩余为 0 → 不进 drain_ranks；同时主动冷却到周 reset，auto 链
+        # 直接跳过它，不用先撞 429 才被动冷却。
+        soon = subscription("soon", SOON_ISO, ["plan-soon"])
+        app = app_with([soon])
+        reset = time.time() + 3600
+        self.seed_plan(app, soon, {"windows": [
+            {"level": "monthly", "quota": 100, "used": 80,
+             "reset_ts": reset + 864000},
+            {"level": "weekly", "quota": 100, "used": 100, "reset_ts": reset},
+            {"level": "five_hour", "quota": 100, "used": 10,
+             "reset_ts": reset + 600},
+        ]})
+        self.assertEqual(app.store.drain_ranks, {})
+        state = app.store.states["plan-soon"]
+        self.assertAlmostEqual(state.cooldown_until, reset, delta=5.0)
+        self.assertEqual(state.reason, "plan_weekly_exhausted")
+        pairs, _ = app.store.pick("openai", "", "auto", None,
+                                  now=time.time() + 30)
+        self.assertNotIn("plan-soon", [c.name for c, _ in pairs])
+
+    def test_bottleneck_burn_uses_tightest_window(self):
+        # 烧量按瓶颈窗口算：月 80% 但周只剩 10% 的套餐，burn 应为 0.1/剩余
+        # 天数，而不是只看月窗口得到的 0.8/剩余天数。
+        soon = subscription("soon", SOON_ISO, ["plan-soon"])
+        app = app_with([soon])
+        reset = time.time() + 3600
+        self.seed_plan(app, soon, {"windows": [
+            {"level": "monthly", "quota": 100, "used": 20,
+             "reset_ts": reset + 864000},
+            {"level": "weekly", "quota": 100, "used": 90, "reset_ts": reset},
+        ]})
+        stamp = datetime.strptime(SOON_ISO, "%Y-%m-%d")
+        rank = app.store.billing_ranks["plan-soon"]
+        self.assertEqual(rank[0], 0)
+        self.assertAlmostEqual(rank[1], stamp.timestamp(), places=3)
+        self.assertAlmostEqual(rank[2], -0.1 / _remaining_days(stamp), places=9)
+        self.assertIn("plan-soon", app.store.drain_ranks)
 
 
 class PlanDrainRunnerTests(unittest.TestCase):

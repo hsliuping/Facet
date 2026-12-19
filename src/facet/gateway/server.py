@@ -580,6 +580,38 @@ def _burn_ratio(record: dict, stamp: datetime) -> float:
     return remaining / _remaining_days(stamp)
 
 
+def _plan_window_remaining_at(window: dict) -> float | None:
+    """One vendor window's remaining ratio in [0, 1], or None without data."""
+    quota, used = window.get("quota"), window.get("used")
+    percent = window.get("percent")
+    if (isinstance(quota, (int, float)) and isinstance(used, (int, float))
+            and not isinstance(quota, bool) and not isinstance(used, bool)
+            and quota > 0):
+        # 绝对窗口：quota-used 为剩余，clamp 到 [0,1]（超用按 0）。
+        return max(0.0, min(1.0, (quota - used) / quota))
+    if isinstance(percent, (int, float)) and not isinstance(percent, bool):
+        # percent 是已用百分比：反向取剩余；>100（超卖/限流异常）按 0。
+        return max(0.0, min(1.0, (100.0 - percent) / 100.0))
+    return None
+
+
+def _plan_windows_detail(plan: dict) -> list[tuple[float, str, float]]:
+    """Every vendor window with usable data as (remaining, level, reset_ts)."""
+    out: list[tuple[float, str, float]] = []
+    for window in plan.get("windows") or []:
+        if not isinstance(window, dict):
+            continue
+        remaining = _plan_window_remaining_at(window)
+        if remaining is None:
+            continue
+        try:
+            reset = float(window.get("reset_ts") or -1)
+        except (TypeError, ValueError):
+            reset = -1.0
+        out.append((remaining, str(window.get("level") or ""), reset))
+    return out
+
+
 def _plan_window_remaining_detail(plan: dict) -> tuple[float, str] | None:
     """Selected vendor window as ``(remaining_ratio, level)``.
 
@@ -588,28 +620,8 @@ def _plan_window_remaining_detail(plan: dict) -> tuple[float, str] | None:
     from "unknown". Window selection prefers monthly, then the latest
     reset timestamp (the longest available period).
     """
-    windows = [w for w in (plan.get("windows") or [])
-               if isinstance(w, dict)]
     scored: list[tuple[float, float, float, str]] = []
-    for window in windows:
-        quota, used = window.get("quota"), window.get("used")
-        percent = window.get("percent")
-        remaining = None
-        if (isinstance(quota, (int, float)) and isinstance(used, (int, float))
-                and not isinstance(quota, bool) and not isinstance(used, bool)
-                and quota > 0):
-            # 绝对窗口：quota-used 为剩余，clamp 到 [0,1]（超用按 0）。
-            remaining = max(0.0, min(1.0, (quota - used) / quota))
-        elif isinstance(percent, (int, float)) and not isinstance(percent, bool):
-            # percent 是已用百分比：反向取剩余；>100（超卖/限流异常）按 0。
-            remaining = max(0.0, min(1.0, (100.0 - percent) / 100.0))
-        if remaining is None:
-            continue
-        try:
-            reset = float(window.get("reset_ts") or -1)
-        except (TypeError, ValueError):
-            reset = -1.0
-        level = str(window.get("level") or "")
+    for remaining, level, reset in _plan_windows_detail(plan):
         # monthly 优先；同优先级内 reset_ts 越晚周期越长，取其一代表。
         scored.append((0.0 if level == "monthly" else 1.0,
                        -reset, remaining, level))
@@ -617,6 +629,38 @@ def _plan_window_remaining_detail(plan: dict) -> tuple[float, str] | None:
         return None
     scored.sort(key=lambda item: (item[0], item[1]))
     return scored[0][2], scored[0][3]
+
+
+def _plan_effective_remaining(plan: dict) -> tuple[float, str] | None:
+    """Bottleneck window as ``(remaining_ratio, level)``, or None.
+
+    可用量受最紧的窗口约束：月额度还剩 20% 但周/5 小时额度已烧满的套餐，
+    此刻实际可用的量是 0，不能按月度余量继续提权烧量。
+    """
+    entries = _plan_windows_detail(plan)
+    if not entries:
+        return None
+    remaining, level, _reset = min(entries, key=lambda item: item[0])
+    return remaining, level
+
+
+def _plan_exhausted_cooldown(plan: dict, now: float) -> tuple[float, str]:
+    """``(seconds, level)`` to cool until the last exhausted window resets.
+
+    A window is exhausted when its remaining ratio hits 0. Only resets in
+    the future and within :data:`PLAN_RESET_CAP_HOURS` are trusted (same
+    rule as the reactive 429 path); when several windows are exhausted the
+    latest reset wins because nothing serves until all of them refill.
+    """
+    best, level = 0.0, ""
+    for remaining, lvl, reset in _plan_windows_detail(plan):
+        if remaining > 0.0 or reset <= now:
+            continue
+        if reset > now + PLAN_RESET_CAP_HOURS * 3600.0:
+            continue
+        if reset - now > best:
+            best, level = reset - now, lvl
+    return best, level
 
 
 def _plan_window_remaining(plan: dict) -> float:
@@ -2686,33 +2730,15 @@ class App:
             if ref not in refs and channel.name not in refs:
                 continue
             plan = self.plan_for(record) or {}
-            for window in plan.get("windows") or []:
-                if not isinstance(window, dict):
-                    continue
-                quota, used = window.get("quota"), window.get("used")
-                percent = window.get("percent")
-                exhausted = (
-                    isinstance(quota, (int, float)) and isinstance(used, (int, float))
-                    and quota > 0 and used >= quota
-                ) or (isinstance(percent, (int, float)) and percent >= 100)
-                if not exhausted:
-                    continue
-                try:
-                    reset = float(window.get("reset_ts") or 0)
-                except (TypeError, ValueError):
-                    continue
-                if reset <= now:
-                    continue  # no reset scheduled: the fixed cooldown stands
-                if reset > now + PLAN_RESET_CAP_HOURS * 3600.0:
-                    continue  # 超出窗口上限的重置点是上游单位错乱，不可信
-                best = max(best, reset - now)
-                level = str(window.get("level") or "plan")
+            secs, lvl = _plan_exhausted_cooldown(plan, now)
+            if secs > best:
+                best, level = secs, lvl
         if best <= 0.0:
             return 0.0, ""
         # 套餐窗口刚确认烧尽（剩余率→0）：此刻快照必然新鲜，顺手刷新
         # ranks——烧尽的渠道立即退出 drain 优先，不用等下一次 sweep。
         self._refresh_billing_ranks()
-        return min(best, PLAN_RESET_CAP_HOURS * 3600.0), f"plan_{level}_exhausted"
+        return best, f"plan_{level or 'plan'}_exhausted"
 
     def _disable_account_channel(self, channel, detail: str) -> bool:
         """Retire a channel the vendor says is out of money, and persist it.
@@ -3341,18 +3367,27 @@ class App:
         siblings rank pay-as-you-go, and a manual tiers entry flips either
         way. The router resolves the pair key first, then the channel key.
 
-        The burn value prefers the vendor plan window's real remaining quota
-        (read via _peek_vendor_plan — cache peek only, never a network call);
-        the manual quota_limit/quota_used accounting (_burn_ratio) is the
-        fallback when no snapshot is available. drain_ranks keeps only
-        channels whose chosen plan actually holds remaining quota AND whose
-        expiry is inside defaults.drain_window_days (0 = no window), so the
-        auto-chain drain gate stays off until real, imminent-to-expire data
-        exists; far-from-expiry plans keep normal chain rotation.
+        The burn value prefers the vendor plan windows' real remaining
+        quota (read via _peek_vendor_plan — cache peek only, never a network
+        call); the manual quota_limit/quota_used accounting (_burn_ratio) is
+        the fallback when no snapshot is available. Burn ranks the bottleneck
+        window (the tightest of monthly / weekly / 5-hour / daily): quota
+        left in one window cannot be spent while another is exhausted, so
+        ranking on the monthly window alone would keep promoting a plan that
+        is actually dead until a shorter window refills. drain_ranks keeps
+        only channels whose bottleneck plan actually holds remaining quota
+        AND whose expiry is inside defaults.drain_window_days (0 = no
+        window), so the auto-chain drain gate stays off until real,
+        imminent-to-expire data exists; far-from-expiry plans keep normal
+        chain rotation. A channel whose window is exhausted with a future
+        reset additionally gets a proactive plan_{window}_exhausted cooldown
+        until that reset, so the auto chain avoids it without first hitting
+        a 429.
         """
         ranks: dict[str, tuple[int, float, float]] = {}
         drain: dict[str, float] = {}
         plan_info: dict[str, dict] = {}
+        now = time.time()
         for channel in self.config.channels:
             line = channel.business_line or channel.mode
             monthly = line in ("coding", "agent")
@@ -3360,6 +3395,7 @@ class App:
             burn = 0.0
             selected_remaining: float | None = None
             selected_window = ""
+            cool_secs, cool_level = 0.0, ""
             for record in self.subscriptions:
                 refs = record.get("channels") or []
                 if channel_ref(channel) not in refs and channel.name not in refs:
@@ -3383,9 +3419,14 @@ class App:
                 # so the channel badge must use the same stale values rather
                 # than silently switching to manual bookkeeping.
                 detail = _plan_window_remaining_detail(plan)
+                effective = _plan_effective_remaining(plan)
+                ex_secs, ex_level = _plan_exhausted_cooldown(plan, now)
+                if ex_secs > cool_secs:
+                    cool_secs, cool_level = ex_secs, ex_level
                 vendor_burn = 0.0
-                if detail and detail[0] > 0 and not plan.get("error"):
-                    vendor_burn = detail[0] / _remaining_days(stamp)
+                if effective and effective[0] > 0 and not plan.get("error"):
+                    # 烧量按瓶颈窗口算：最紧的窗口决定此刻真正还能用掉多少。
+                    vendor_burn = effective[0] / _remaining_days(stamp)
                 ratio = vendor_burn if vendor_burn > 0 else _burn_ratio(record, stamp)
                 if ratio > 0 and self._in_drain_window(when):
                     drain[channel.name] = max(drain.get(channel.name, 0.0), ratio)
@@ -3403,6 +3444,15 @@ class App:
                     # quota data instead of "unknown".
                     selected_remaining = candidate_remaining
                     selected_window = detail[1] if detail else ""
+            if cool_secs > 0:
+                # 某窗口已烧满且 reset 在未来：主动冷却到 reset，省掉先撞
+                # 429 才被动冷却的往返；reset 后窗口重填，冷却自然到期。
+                # 只延长不缩短——已有更长的冷却（如 429）保持原样。
+                with self.store.lock:
+                    state = self.store.states.get(channel.name)
+                    if state is not None and state.cooldown_until <= now + cool_secs:
+                        state.cooldown_until = now + cool_secs
+                        state.reason = f"plan_{cool_level}_exhausted"
             if monthly:
                 # A plan window bills every model on the channel; no
                 # per-wire refinement applies.

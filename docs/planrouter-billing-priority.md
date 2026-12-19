@@ -120,7 +120,8 @@ OpenRouter 仅 `:free` 后缀算免费）判定。这样同一个聚合渠道可
   `PlanDrainRunner` 后台刷新到 TTL 缓存，调度路径只读缓存、不打厂家接口）；厂家数据
   缺失时才回退订阅页手工记账（`quota_limit` / `quota_used`）；两者皆无记 0，同日
   tiebreak 退化为链序。跨到期日排序也已纳入（drain 值 = 剩余率 ÷ 剩余天数），不再纯按
-  到期时间。额度真正耗尽的渠道另有既有的 429 / 配额冷却机制兜底。
+  到期时间。剩余率取**瓶颈窗口**（月/周/5 小时/日中剩余最小者，见 §7.2）；任一窗口耗尽
+  即主动冷却到该窗口 reset。额度真正耗尽的渠道另有既有的 429 / 配额冷却机制兜底。
 - **跨链候选（2026-11-24 起）**：不带 `X-Route` 时候选是全部映射了该名字的启用
   渠道（按 router.json 配置顺序进入排序），路由链不再是 exact 匹配的门槛；带
   `X-Route` 头时尊重调用方，仍只在指定链内排序。
@@ -204,6 +205,27 @@ facet-auto         → 无余量数据时保持原链序；2026-12-06 起有真�
 - **启动安全**：`App.__init__` 首次 `_refresh_billing_ranks()` 移到 `_load_vendor_quota()`
   之后——原位置会在 `plan_entries` / `_plan_lock` 初始化前经 `_peek_vendor_plan()` 访问它们，
   带套餐凭据的配置启动即 AttributeError。
+
+### 7.2 多窗口瓶颈与主动冷却（2026-12-19）
+
+背景：厂家套餐同时有月/周/5 小时（或日）多级窗口。2026-12-19 前烧量只读 monthly 窗口，
+出现「月额度还剩约 20%，但周限额已烧满」的 agentplan 仍被提权选中、请求撞 429 后才被动
+冷却的情况。
+
+实现要点：
+
+- **瓶颈窗口**：`_plan_windows_detail` 提取所有窗口的 `(剩余率, level, reset_ts)`；
+  `_plan_effective_remaining` 取剩余率最小的窗口作为真实可用量——最紧的窗口决定此刻
+  还能用掉多少，不会再拿月度余量给实际已不可用的套餐提权。`_refresh_billing_ranks`
+  的 burn 改用瓶颈窗口；瓶颈为 0 时自然退出 `drain_ranks`。控制台徽标/订阅页仍按
+  monthly 优先展示（`_plan_window_remaining_detail` 语义不变）。
+- **主动冷却**：`_refresh_billing_ranks` 发现某窗口剩余率归零且 `reset_ts` 在可信范围内
+  时，直接把渠道 `cooldown_until` 延长到最晚的耗尽窗口 reset（reason
+  `plan_<window>_exhausted`，只延长不缩短），auto/exact 链在 reset 前都不会再选中它；
+  reset 后窗口重填、冷却自然到期。`_plan_reset_cooldown` 复用同一 `_plan_exhausted_cooldown`。
+- 测试：`test_effective_remaining_and_exhausted_cooldown_helpers`、
+  `test_bottleneck_window_blocks_drain_and_cools_channel`、
+  `test_bottleneck_burn_uses_tightest_window`。
 
 后续可选：
 
