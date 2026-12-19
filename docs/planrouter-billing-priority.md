@@ -227,6 +227,28 @@ facet-auto         → 无余量数据时保持原链序；2026-12-06 起有真�
   `test_bottleneck_window_blocks_drain_and_cools_channel`、
   `test_bottleneck_burn_uses_tightest_window`。
 
+### 7.3 各厂家套餐窗口口径一览（2026-12-19）
+
+瓶颈算法与厂家无关：`windows[]` 里每个窗口只要带 `level` +（`quota`/`used` 或 `percent`）+ 可选 `reset_ts`（epoch 秒）就会自动参与瓶颈判定与耗尽冷却。下面是各家快照的实际形态，加新厂家或厂家改接口时对照：
+
+| 厂家 / 套餐 | 采集函数 | 窗口 level | 数据形态 | reset 语义 |
+|---|---|---|---|---|
+| 火山方舟 Agent Plan（agent） | `ark_quota.fetch_agent_plan` | `five_hour` / `daily` / `weekly` / `monthly`（`GetAFPUsage`） | 绝对 `quota`/`used`，附换算 `percent`；已超用按 0 | 各窗口独立 `ResetTimestamp`（epoch 秒），-1 = 无重置计划 |
+| 火山方舟 Coding Plan（coding） | `ark_quota.fetch_coding_plan` | `session` / `weekly` / `monthly`（`GetCodingPlanUsage`） | 仅 `percent`（已用百分比） | `ResetTimestamp`（epoch 秒，-1 = 无） |
+| 阿里云百炼 Token Plan | `bailian_quota.fetch_token_plan`（`bl usage token-plan`） | `five_hour` / `daily` / `weekly` / `monthly` | 仅 `percent`（已用百分比） | `per{N}{Unit}ResetTime` |
+| 腾讯混元 Token Plan | `hunyuan_quota.fetch_token_plan`（`DescribeTokenPlanPersonalPackage`） | 目前**只有** `monthly`（`TotalUsed`/`TotalCredits` 累计口径） | 绝对 `quota`/`used` + `percent` | 无窗口级 reset；周期信息（`CycleCredits`/`CurrentCycle`/`RemainCycles`）只进 summary。管理面若后续给出周 / 5 小时窗口，按同样结构补 level 即可被瓶颈算法自动识别 |
+| OpenCode Go | `opencode_quota.fetch_go_plan` | `five_hour`（`rolling`）/ `weekly` / `monthly` | 仅 `percent`，附 `status`（ok/throttled…） | ISO-8601 `resetsAt` |
+| 智谱 Coding Plan | `zhipu_quota.fetch_coding_plan` | `daily` / `weekly` / `monthly` | 绝对 `quota`/`used` + `percent` | `resetTime`（通常毫秒，经 `sane_reset_ts` 归一为秒） |
+| MiniMax Token Plan | `minimax_quota._fetch_token_plan` | `five_hour` / `weekly`（`model_remains[0]`） | `percent`（已用）+ 可选 `used`/`quota`；`status 3` = 不限额（无剩余数据，不参与瓶颈） | `end_time` / `weekly_end_time`（毫秒→秒） |
+| 智谱 BigModel（按量）/ 腾讯云钱包 / 百炼余额 / 方舟按量 | 各 `fetch_balance` | 无 `windows`（只有 summary） | — | — |
+
+注意事项：
+
+- **绝对窗口与 percent 窗口并存时**（方舟 Agent），`quota>0` 优先按绝对口径算，percent 仅作展示与兜底；`_plan_window_remaining_at` 的判定顺序即此。
+- **reset 缺失/为 -1 的窗口**：能退出 drain（剩余 0 即瓶颈 0），但**不会**触发主动冷却（没有可信的重置点），只能靠既有 429 冷却兜底。
+- **不限额窗口**（MiniMax `status 3`）不携带剩余数据，不参与瓶颈，也不应被误判为耗尽。
+- percent 是**已用**百分比（方舟 Coding / 百炼 / OpenCode Go / MiniMax 一致），剩余 = `(100-percent)/100`，实测确认过方向，别再反向。
+
 后续可选：
 
 - 订阅页 UI 增加「计费优先级」列，让用户直接看到排序依据。
