@@ -726,6 +726,11 @@ class Defaults:
     # 套餐渠道时，auto 链复用 exact 的 _billing_order（先烧快作废的额度）。
     # false 恢复纯链序；free 别名候选全是免费渠道，排序组内同键、链序不变。
     drain_auto_alias: bool = True
+    # 套餐进入到期前多少天的窗口，auto 链才允许把它提到轮换链首烧量。
+    # 窗口外（含无期限/已过期）的套餐与其他渠道一样保持控制台链序轮换，
+    # 避免提前数周被账单排序永久钉在第一。0 = 不设窗口（旧行为：只要有
+    # 实测余量就提权）。仅作用于 auto/fallback 别名；exact 点名请求不受限。
+    drain_window_days: float = 14.0
     preempt_quota: bool = True
     catalog_refresh_hours: int = 24  # 0 disables the background catalog sweep
     maintenance_hours: int = 24  # 0 disables the daily self-maintenance sweep
@@ -1118,6 +1123,9 @@ def parse_config(raw: dict) -> Config:
     drain_auto_alias = d.get("drain_auto_alias", True)
     if not isinstance(drain_auto_alias, bool):
         raise ValueError("defaults.drain_auto_alias 必须是 true 或 false")
+    drain_window_days = float(d.get("drain_window_days", 14.0))
+    if drain_window_days < 0:
+        raise ValueError("defaults.drain_window_days 不能为负（0 表示不设窗口）")
     preempt_quota = d.get("preempt_quota", True)
     if not isinstance(preempt_quota, bool):
         raise ValueError("defaults.preempt_quota 必须是 true 或 false")
@@ -1144,6 +1152,7 @@ def parse_config(raw: dict) -> Config:
         forward_reasoning_effort=forward_reasoning_effort,
         plan_drain_hours=plan_drain_hours,
         drain_auto_alias=drain_auto_alias,
+        drain_window_days=drain_window_days,
         preempt_quota=preempt_quota,
         catalog_refresh_hours=int(d.get("catalog_refresh_hours", 24)),
         maintenance_hours=int(d.get("maintenance_hours", 24)),
@@ -2045,13 +2054,20 @@ class StateStore:
             else:
                 if (self.config.defaults.drain_auto_alias
                         and self._drain_active(scheduled)):
-                    # 套餐快到期且实测有余量：auto 链也先烧将作废的额度
-                    # （复用 exact 的排序语义，含 sticky 钉住与坏对沉底）；
+                    # 套餐临期窗口内且实测有余量：只有窗口内渠道允许提权
+                    # （urgent_names=drain_ranks），窗口外渠道保持链序轮换；
+                    # 复用 exact 的排序语义，含 sticky 钉住与坏对沉底。
                     # weighted 策略下同组内退回 _rank 二级排序。
+                    # drain_window_days=0 保留旧的全量账单排序；>0（默认）时
+                    # 只有窗口内套餐（drain_ranks）允许提权，其余保持链序轮换。
+                    urgent_names = (
+                        None if self.config.defaults.drain_window_days <= 0
+                        else set(self.drain_ranks))
                     result = self._billing_order(
                         scheduled, sticky,
                         tiebreak=None if strategy != "weighted"
-                        else lambda pair: -self._rank(pair[0], pair[1], now))
+                        else lambda pair: -self._rank(pair[0], pair[1], now),
+                        urgent_names=urgent_names)
                 else:
                     result = (self._weighted_order(scheduled, sticky, now)
                               if strategy == "weighted"
@@ -2085,16 +2101,20 @@ class StateStore:
         return pairs[:head] + healthy + bad
 
     def _drain_active(self, pairs: list[tuple[Channel, str]]) -> bool:
-        """候选里是否存在带真实余量的到期套餐（App._refresh_billing_ranks 喂数）。
+        """候选里是否存在带真实余量的「临期」套餐（App._refresh_billing_ranks 喂数）。
 
-        drain_ranks 只收录 vendor 窗口实测 >0 的套餐渠道：命中才让 auto/fallback
-        链借用 _billing_order（先烧快作废的额度），无数据时保持纯链序。
+        drain_ranks 只收录 vendor 窗口实测 >0、且到期日落在
+        Defaults.drain_window_days 窗口内的套餐渠道：命中才让 auto/fallback
+        链借用 _billing_order（先烧快作废的额度）；窗口外的远期套餐不进
+        drain_ranks，auto 链保持纯链序轮换。
         """
         return any(self.drain_ranks.get(pair[0].name, 0.0) > 0.0 for pair in pairs)
 
     def _billing_order(self, pairs: list[tuple[Channel, str]],
                        sticky: str | None,
-                       tiebreak=None) -> list[tuple[Channel, str]]:
+                       tiebreak=None,
+                       urgent_names: set[str] | None = None
+                       ) -> list[tuple[Channel, str]]:
         """Explicit model requests drain expiring quota before paying cash.
 
         Ranks come from App._refresh_billing_ranks: monthly plans first
@@ -2109,6 +2129,15 @@ class StateStore:
         stays pinned. The sort is stable, so equal ranks keep the console
         chain order — `tiebreak` (auto chains in drain mode pass -_rank)
         refines same-rank ordering without displacing it.
+
+        `urgent_names` restricts the jump-to-front behaviour to the channels
+        whose plan actually enters the expiry window (see
+        Defaults.drain_window_days / StateStore.drain_ranks). It is passed
+        only on the auto/fallback alias path: non-urgent pairs receive one
+        identical neutral key, so Python's stable sort preserves their
+        pre-rotation chain order instead of letting far-from-expiry plans
+        outrank free/payg siblings for weeks. Exact requests pass None and
+        keep the full billing ordering.
         """
         if len(pairs) < 2:
             return pairs
@@ -2122,7 +2151,13 @@ class StateStore:
                 return self.billing_ranks[pair_key]
             return self.billing_ranks.get(channel.name, (3, 0.0, 0.0))
 
+        # 全等中性键：非临期渠道之间不允许任何 billing/tiebreak 重排，
+        # 稳定排序让它们严格保持进入本函数前的候选顺序（链序+轮换起点）。
+        neutral_key = ((1, 0.0, 0.0), ())
+
         def sort_key(pair):
+            if urgent_names is not None and pair[0].name not in urgent_names:
+                return neutral_key
             # tiebreak 为 None 时返回空元组：排序键形状一致，行为与纯 rank 不变。
             extra = tiebreak(pair) if tiebreak else ()
             return (rank(pair), extra)

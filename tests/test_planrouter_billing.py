@@ -339,8 +339,10 @@ class DrainOrderTests(unittest.TestCase):
             _plan_window_remaining_detail(row["vendor_plan"]), expected)
 
     def test_auto_drains_urgent_plan_first(self):
-        # 与 test_auto_alias_keeps_chain_order 同一拓扑，但 plan-soon 的
-        # vendor 窗口显示它快到期还有大量余量：auto 链把它提到链首先烧。
+        # 与 test_auto_alias_keeps_chain_order 同一拓扑，但 plan-soon（3 天后
+        # 到期，在 14 天窗口内）的 vendor 窗口显示它还有大量余量：auto 链把它
+        # 提到链首先烧。plan-late（130 天后到期）在窗口外，即使余量更满也不
+        # 连带提权——其余渠道严格保持控制台链序（payg-a 仍在 plan-late 前）。
         soon = subscription("soon", SOON_ISO, ["plan-soon"])
         late = subscription("late", LATE_ISO, ["plan-late"])
         app = app_with([soon, late])
@@ -349,8 +351,10 @@ class DrainOrderTests(unittest.TestCase):
                                                 "percent": 10}]})
         self.seed_plan(app, late, {"windows": [{"level": "monthly",
                                                 "percent": 90}]})
-        self.assertTrue(app.store.drain_ranks)
-        self.assertEqual(picked(app, "auto")[:2], ["plan-soon", "plan-late"])
+        self.assertEqual(set(app.store.drain_ranks), {"plan-soon"})
+        self.assertEqual(
+            picked(app, "auto"),
+            ["plan-soon", "payg-a", "plan-late", "plan-undated", "free-c"])
 
     def test_auto_without_plan_data_keeps_chain_order(self):
         # 无快照（drain_ranks 空）→ 链序，与未上该功能完全一致。
@@ -410,18 +414,17 @@ class DrainOrderTests(unittest.TestCase):
         self.assertNotIn("plan-late", app.store.drain_ranks)
 
     def test_free_alias_unaffected_under_drain(self):
-        # drain 激活时 auto 链按 billing 组排：组 0（有日期月付，plan-soon
-        # 同组保持链序）→ 组 1（无日期月付 plan-undated）→ free → payg。
-        # facet-free 的豁免由「free 渠道组 2 内全等键 + 稳定排序」保证，
-        # 不需要特判——free 渠道之间的相对顺序永远不变。
+        # 临期的 plan-soon 提到链首；其余渠道（含无日期月付 plan-undated、
+        # free-c、payg-a）一律拿中性键，稳定排序保持控制台链序，所以
+        # free-c 与 payg-a 的相对位置也不变（链序里 payg-a 本就在 free-c 前）。
         soon = subscription("soon", SOON_ISO, ["plan-soon"])
         app = app_with([soon])
         self.seed_plan(app, soon, {"windows": [{"level": "monthly",
                                                 "percent": 10}]})
         self.assertEqual(picked(app, "auto"),
-                         ["plan-soon", "plan-late", "plan-undated",
-                          "free-c", "payg-a"])
-        # exact 路径同样 plan 组在前（与 auto 激活后的语义一致）。
+                         ["plan-soon", "payg-a", "plan-late",
+                          "plan-undated", "free-c"])
+        # exact 路径同样 plan 组在前（exact 不受窗口限制，billing 全量排序）。
         self.assertEqual(picked(app, "deepseek-flash")[0], "plan-soon")
 
     def test_sticky_channel_still_pinned_under_drain(self):
@@ -473,6 +476,51 @@ class DrainOrderTests(unittest.TestCase):
         # exact 路径不受开关影响：billing_order 照常生效。
         self.assertEqual(picked(app_off, "deepseek-flash")[0], "plan-soon")
 
+    def test_far_from_expiry_plan_keeps_rotation_order(self):
+        # 到期日远在 14 天窗口外（如生产里还有 25 天以上的月套餐）：即便
+        # vendor 窗口显示大量余量也不进 drain_ranks，auto 链完全保持控制台
+        # 链序与同级轮换，不被账单排序永久钉在链首。
+        late = subscription("late", LATE_ISO, ["plan-late"])
+        app = app_with([late])
+        self.seed_plan(app, late, {"windows": [{"level": "monthly",
+                                                "percent": 90}]})
+        self.assertEqual(app.store.drain_ranks, {})
+        self.assertEqual(picked(app, "auto"),
+                         ["payg-a", "plan-late", "plan-soon",
+                          "plan-undated", "free-c"])
+
+    def test_drain_window_zero_restores_full_billing_order(self):
+        # drain_window_days=0 是兼容旧配置的逃生口：不设窗口，且 auto 恢复
+        # 全量 _billing_order（所有月套餐按到期/无日期分组压过 free/payg）。
+        raw = billing_config()
+        raw["defaults"] = {"drain_window_days": 0}
+        late = subscription("late", LATE_ISO, ["plan-late"])
+        app = App(parse_config(raw))
+        app.subscriptions = [late]
+        self.seed_plan(app, late, {"windows": [{"level": "monthly",
+                                                "percent": 90}]})
+        self.assertIn("plan-late", app.store.drain_ranks)
+        self.assertEqual(picked(app, "auto"),
+                         ["plan-late", "plan-soon", "plan-undated",
+                          "free-c", "payg-a"])
+
+    def test_in_drain_window_boundaries(self):
+        app = app_with([])
+        now = 2_000_000_000.0
+        day = 86400.0
+        # 窗口内（含第 14 天边界）放行。
+        self.assertTrue(app._in_drain_window(now + 3 * day, now=now))
+        self.assertTrue(app._in_drain_window(now + 14 * day - 1, now=now))
+        # 超出 14 天、或已经过期的不放行。
+        self.assertFalse(app._in_drain_window(now + 14 * day + 1, now=now))
+        self.assertFalse(app._in_drain_window(now - day, now=now))
+        # 0 = 不设窗口：远期与过期时间戳都放行（是否过期另有 enrich 把关）。
+        raw = billing_config()
+        raw["defaults"] = {"drain_window_days": 0}
+        app0 = App(parse_config(raw))
+        self.assertTrue(app0._in_drain_window(now + 400 * day, now=now))
+        self.assertTrue(app0._in_drain_window(now - day, now=now))
+
 
 class PlanDrainRunnerTests(unittest.TestCase):
     """refresh_plan_drain 执行体与 parse_config 校验。"""
@@ -515,9 +563,15 @@ class PlanDrainRunnerTests(unittest.TestCase):
             parse_config(raw)
         raw["defaults"] = {"drain_auto_alias": False}
         self.assertIs(parse_config(raw).defaults.drain_auto_alias, False)
-        # 缺省值：1.0 小时 / 开。
+        raw["defaults"] = {"drain_window_days": -1}
+        with self.assertRaisesRegex(ValueError, "drain_window_days"):
+            parse_config(raw)
+        raw["defaults"] = {"drain_window_days": "7"}
+        self.assertEqual(parse_config(raw).defaults.drain_window_days, 7.0)
+        # 缺省值：1.0 小时 / 烧量开关开 / 到期前 14 天窗口。
         self.assertEqual(parse_config(billing_config()).defaults.plan_drain_hours, 1.0)
         self.assertIs(parse_config(billing_config()).defaults.drain_auto_alias, True)
+        self.assertEqual(parse_config(billing_config()).defaults.drain_window_days, 14.0)
 
 
 if __name__ == "__main__":

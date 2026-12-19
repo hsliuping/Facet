@@ -3307,6 +3307,21 @@ class App:
             "path": str(self.subscriptions_path) if self.subscriptions_path else None,
         }
 
+    def _in_drain_window(self, expiry_ts: float,
+                         now: float | None = None) -> bool:
+        """套餐到期时间戳是否落在 auto 烧量提权窗口内。
+
+        defaults.drain_window_days=0 表示不设窗口（旧行为：有真实余量即提权）；
+        否则只放行尚未过期、且距到期不超过窗口天数的套餐。窗口外的远期套餐
+        不进 drain_ranks，auto 链对它们保持控制台链序轮换，避免提前数周被
+        账单排序钉在链首。
+        """
+        days = self.config.defaults.drain_window_days
+        if days <= 0:
+            return True
+        current = time.time() if now is None else now
+        return current < expiry_ts <= current + days * 86400.0
+
     def _refresh_billing_ranks(self) -> None:
         """Feed the router the billing priority of every channel.
 
@@ -3330,8 +3345,10 @@ class App:
         (read via _peek_vendor_plan — cache peek only, never a network call);
         the manual quota_limit/quota_used accounting (_burn_ratio) is the
         fallback when no snapshot is available. drain_ranks keeps only
-        channels whose chosen plan actually holds remaining quota, so the
-        auto-chain drain gate stays off until real data exists.
+        channels whose chosen plan actually holds remaining quota AND whose
+        expiry is inside defaults.drain_window_days (0 = no window), so the
+        auto-chain drain gate stays off until real, imminent-to-expire data
+        exists; far-from-expiry plans keep normal chain rotation.
         """
         ranks: dict[str, tuple[int, float, float]] = {}
         drain: dict[str, float] = {}
@@ -3370,7 +3387,7 @@ class App:
                 if detail and detail[0] > 0 and not plan.get("error"):
                     vendor_burn = detail[0] / _remaining_days(stamp)
                 ratio = vendor_burn if vendor_burn > 0 else _burn_ratio(record, stamp)
-                if ratio > 0:
+                if ratio > 0 and self._in_drain_window(when):
                     drain[channel.name] = max(drain.get(channel.name, 0.0), ratio)
                 candidate_remaining = (detail[0] if detail else
                                        _manual_remaining(record))

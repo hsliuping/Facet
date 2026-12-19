@@ -372,8 +372,10 @@ false` 强制开或关。思考开/关（thinking）参数各上游形态差异�
 挂了订阅且绑定了厂家套餐窗口的渠道（火山 Agent/Coding Plan、OpenCode Go
 等），按「剩余量 ÷ 剩余天数」动态排序——最可能浪费的套餐优先承接流量，
 窗口烧尽或订阅到期自动退出，无需人工干预。显式模型名请求始终生效；
-auto/fallback 链在存在真实窗口数据时同样参与（`defaults.drain_auto_alias`
-可关）。调度路径只读缓存，`PlanDrainRunner` 每 `defaults.plan_drain_hours`
+auto/fallback 链只在套餐进入到期前 `defaults.drain_window_days`（默认 14
+天；`0` 表示不设窗口）窗口、且存在真实窗口数据时才把临期渠道提到链首，
+窗口外的套餐与其他渠道一样按链序轮换（`defaults.drain_auto_alias` 可整体
+关闭）。调度路径只读缓存，`PlanDrainRunner` 每 `defaults.plan_drain_hours`
 （默认 1 小时，0 关闭）后台拉一次厂家余量。
 
 ### 自我维护

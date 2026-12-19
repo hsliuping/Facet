@@ -30,7 +30,7 @@
 | 请求模型名形态 | mode | 是否计费排序 |
 |---|---|---|
 | 命中某启用渠道 `models` 的显式键（如 `deepseek-v4.1-flash`、`glm-5.3-flash`；不带 `X-Route` 头时扫**全部启用渠道**，带 `X-Route` 头时只扫该链） | `exact` | **是** |
-| `facet-auto` / `facet-cheap` / `facet-free` / `facet-agent` / `auto:` / `facet:` 前缀 | `auto` / 内部调度 | **有条件**：`drain_auto_alias`（默认开）且候选中存在带真实余量的套餐渠道时借用 `_billing_order`，否则保持链序（见 §7.1） |
+| `facet-auto` / `facet-cheap` / `facet-free` / `facet-agent` / `auto:` / `facet:` 前缀 | `auto` / 内部调度 | **有条件**：`drain_auto_alias`（默认开）且候选中存在「到期前 `drain_window_days`（默认 14 天）窗口内、带真实余量」的套餐渠道时，仅这些临期渠道提到链首，其余保持链序轮换；窗口外/无数据保持链序（见 §7.1） |
 | 未匹配任何显式键 | **拒绝（400）**——`fallback_unknown` 默认 `false`；老配置显式开启后才走内部调度 | 走内部调度时与 auto 共用同一 drain 门控 |
 
 注意：只有**显式键**算 exact；靠通配符（`*`）映射出来的模型不属于 exact，仍按原逻辑。
@@ -193,6 +193,11 @@ facet-auto         → 无余量数据时保持原链序；2026-12-06 起有真�
 - **门控**：auto/fallback 链仅在 `drain_auto_alias`（默认开）且 `_drain_active`（候选与
   `drain_ranks` 相交，即存在真实 >0 余量）时才借用 `_billing_order`；无数据完全保持链序
   （向后兼容，`test_auto_alias_keeps_chain_order` 仍绿）。exact 路径不受开关影响，始终排序。
+- **临期窗口**：`drain_ranks` 只收录到期日落在 `defaults.drain_window_days`（默认 **14 天**，
+  `0` = 不设窗口、恢复旧的全量账单排序）内的套餐（`App._in_drain_window`，已过期不放行）。
+  auto 路径给 `_billing_order` 传 `urgent_names=set(drain_ranks)`：窗口内套餐按账单 rank 提权，
+  其余候选拿同一中性键，稳定排序严格保留链序+同级轮换起点——远期套餐不会提前数周钉住链首。
+  exact 路径传 `urgent_names=None`，维持全量 billing 排序。
 - **自然收尾**：订阅过期后 `_refresh_billing_ranks` 跳过 + `block_expired_channels` 封锁 +
   drain_ranks 无该渠道 → 自动恢复常态。烧尽的窗口（真实 0%）退出 drain；`_plan_reset_cooldown`
   主调用点算出冷却后追加一次 `_refresh_billing_ranks` 立即让烧尽的渠道退出优先。
