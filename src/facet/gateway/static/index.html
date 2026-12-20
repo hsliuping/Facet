@@ -663,9 +663,12 @@
                 <h3>用量趋势</h3>
                 <p id="usage-note">按天统计请求数与 tokens</p>
               </div>
-              <div class="range-switch">
-                <button class="btn small" data-range="7">7 天</button>
-                <button class="btn small" data-range="30">30 天</button>
+              <div class="usage-filters">
+                <div class="range-switch">
+                  <button class="btn small" data-range="7">7 天</button>
+                  <button class="btn small" data-range="30">30 天</button>
+                </div>
+                <input type="date" id="usage-day" title="按天筛选：只看某一天的数据，留空则统计近 N 天" aria-label="按天筛选用量">
               </div>
             </div>
             <div id="chart-body"></div>

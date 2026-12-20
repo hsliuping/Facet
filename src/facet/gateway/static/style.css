@@ -558,6 +558,7 @@ th[aria-sort="ascending"]::after { content: "↑"; opacity: 1; color: var(--acce
 .chart-head h3 { margin: 0; font-size: 15px; }
 .chart-head p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
 .range-switch { display: flex; gap: 6px; }
+.usage-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .range-switch .btn.active { border-color: var(--accent); color: #a8cbff; }
 .chart-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
 .chart-block { background: rgba(255,255,255,.02); border: 1px solid var(--border); border-radius: 10px; padding: 12px; }

@@ -279,6 +279,25 @@ class UsageTests(OpsFixture):
         self.assertEqual(app.usage.series(7)["days"][-1]["requests"], 1)
         self.assertEqual(app.usage.series(7)["days"][-1]["tokens"], 21)
 
+    def test_api_usage_day_filter(self):
+        """?day=YYYY-MM-DD 按天筛选：窗口收窄到该日，非法日期回退到范围模式。"""
+        app = self.start([])
+        today = date.today()
+        older = today - timedelta(days=3)
+        app.usage.record("plan-a", True, tokens=30, on=today)
+        app.usage.record("plan-a", True, tokens=70, on=older)
+        status, _, payload = self.call("GET", f"/api/usage/30?day={older.isoformat()}")
+        self.assertEqual(status, 200)
+        self.assertEqual(payload["day"], older.isoformat())
+        self.assertEqual(len(payload["days"]), 1)
+        self.assertEqual(payload["days"][0]["date"], older.isoformat())
+        self.assertEqual(payload["days"][0]["tokens"], 70)
+        status, _, payload = self.call("GET", "/api/usage/7?day=not-a-date")
+        self.assertEqual(status, 200)
+        self.assertIsNone(payload["day"])
+        self.assertEqual(payload["range"], 7)
+        self.assertEqual(len(payload["days"]), 7)
+
     def test_model_stats_and_cache_counters(self):
         path = self.root / "usage-models.json"
         recorder = UsageRecorder(path)

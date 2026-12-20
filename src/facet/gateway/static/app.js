@@ -60,6 +60,7 @@ const state = {
   usage: null,
   usageFilter: '',
   usageRange: 30,
+  usageDay: null,
   memberRange: 30,
   notify: null,
   report: null,
@@ -2997,13 +2998,26 @@ function sparkline(values, color, { labels = [], ariaLabel = '' } = {}) {
   </svg>`;
 }
 
-async function loadUsage(range) {
+async function loadUsage(range, day) {
   if (range) state.usageRange = range;
+  if (day !== undefined) state.usageDay = day || null;
   markLoading('usage-models-body', 7);
-  state.usage = await api('/api/usage/' + state.usageRange);
+  const dayQuery = state.usageDay
+    ? '?day=' + encodeURIComponent(state.usageDay) : '';
+  state.usage = await api('/api/usage/' + state.usageRange + dayQuery);
   document.querySelectorAll('.range-switch .btn').forEach((b) =>
     b.classList.toggle('active', Number(b.dataset.range) === state.usageRange));
   renderUsage();
+}
+
+// 按天筛选：选某一天后，趋势、渠道分布、缓存命中与模型用量都只统计该日；
+// 传空清除筛选，恢复近 N 天范围。
+function setUsageDay(day) {
+  state.usageDay = day || null;
+  const input = $('usage-day');
+  if (input) input.value = day || '';
+  rememberSelection('facet_usage_day', state.usageDay);
+  loadUsage().catch((e) => toast(e.message, 'bad'));
 }
 
 function renderUsage() {
@@ -3021,13 +3035,18 @@ function renderUsage() {
   const distribution = (usage.channels || []).slice(0, 6);
   const largest = Math.max(...distribution.map((c) => c.requests), 1);
   const cacheRows = (usage.channels || []).filter((c) => c.input_tokens);
-  el.innerHTML = `
+  const scopeLabel = usage.day ? `${usage.day} 当日` : `近 ${usage.range} 天`;
+  const dayBanner = usage.day
+    ? `<div class="sub-note" style="margin-bottom:10px">已按天筛选：<strong>${esc(usage.day)}</strong>（趋势、渠道分布、缓存命中与下方模型用量均只统计该日）
+        <button type="button" class="btn small ghost" id="btn-clear-usage-day">清除筛选</button></div>`
+    : '';
+  el.innerHTML = `${dayBanner}
     <div class="chart-grid">
       <div class="chart-block"><h4>每日请求数（合计 ${totalRequests.toLocaleString()}）</h4>${bars(requests, '#5b9dff', { labels: usageLabels, ariaLabel: '每日请求数柱状图' })}</div>
       <div class="chart-block"><h4>每日 Tokens（合计 ${totalTokens.toLocaleString()}）</h4>${sparkline(tokens, '#8a6cff', { labels: usageLabels, ariaLabel: '每日 Tokens 折线图' })}</div>
     </div>
     <div class="chart-block" style="margin-top:14px">
-      <h4>渠道用量分布（近 ${usage.range} 天）</h4>
+      <h4>渠道用量分布（${scopeLabel}）</h4>
       ${distribution.length ? distribution.map((c) => `<div class="dist-row" data-goto-tab="channels" data-goto-channel="${esc(c.name)}" title="点按跳到渠道页查看「${esc(c.name)}」">
         <span>${esc(c.name)}</span>
         <div class="dist-bar"><span style="width:${(c.requests / largest * 100).toFixed(1)}%"></span></div>
@@ -3035,7 +3054,7 @@ function renderUsage() {
       </div>`).join('') : '<div class="chart-empty">暂无渠道用量</div>'}
     </div>
     <div class="chart-block" style="margin-top:14px">
-      <h4>渠道缓存命中率（缓存输入 / 总输入，近 ${usage.range} 天）</h4>
+      <h4>渠道缓存命中率（缓存输入 / 总输入，${scopeLabel}）</h4>
       ${cacheRows.length ? cacheRows.slice(0, 6).map((c) => {
         const rate = (c.cached_tokens / c.input_tokens * 100).toFixed(1);
         return `<div class="dist-row cache">
@@ -3046,6 +3065,8 @@ function renderUsage() {
       }).join('') : '<div class="chart-empty">上游未上报缓存字段（prompt_tokens_details.cached_tokens / cache_read_input_tokens），暂无数据</div>'}
     </div>
     <p class="hint">${esc(usage.note || '')}</p>`;
+  const clearDay = $('btn-clear-usage-day');
+  if (clearDay) clearDay.onclick = () => setUsageDay('');
   renderUsageModels(usage);
 }
 
@@ -3064,7 +3085,8 @@ function renderUsageModels(usage) {
   const free = rows.filter((r) => r.tier === 'free').length;
   const paid = rows.filter((r) => r.tier === 'paid').length;
   if (note) {
-    note.textContent = `近 ${usage.range} 天共 ${rows.length} 个「渠道 × 模型」组合`
+    note.textContent = (usage.day ? `${usage.day} 当日` : `近 ${usage.range} 天`)
+      + `共 ${rows.length} 个「渠道 × 模型」组合`
       + `（免费 ${free} · 收费 ${paid}`
       + (rows.length - free - paid > 0 ? ` · 未标注 ${rows.length - free - paid}` : '') + '）';
   }
@@ -4641,6 +4663,11 @@ $('requests-query').addEventListener('input', (e) => applyRequestQuery(e.target.
 $('report-month').value = recallSelection('facet_report_month', $('report-month').value);
 $('member-cost-month').value = recallSelection('facet_member_cost_month', $('member-cost-month').value);
 state.usageRange = recallSelection('facet_usage_range', state.usageRange);
+state.usageDay = recallSelection('facet_usage_day', state.usageDay);
+$('usage-day').value = state.usageDay || '';
+// 按天筛选不能选未来日期：max 按本地时区取今天（toISOString 是 UTC，会差一天）
+$('usage-day').max = new Date(Date.now() - new Date().getTimezoneOffset() * 60000)
+  .toISOString().slice(0, 10);
 state.memberRange = recallSelection('facet_member_range', state.memberRange);
 state.requestFilter = { ...state.requestFilter, ...recallSelection('facet_requests_filter', {}) };
 $('requests-status-filter').value = state.requestFilter.status || '';
@@ -7977,6 +8004,7 @@ function bindEvents() {
   });
 
   $('btn-refresh-usage').onclick = () => loadUsage().catch((e) => toast(e.message, 'bad'));
+  $('usage-day').onchange = (e) => setUsageDay(e.target.value);
 
   $('usage-model-search').oninput = debounce((e) => {
     state.usageFilter = e.target.value;
@@ -7988,6 +8016,12 @@ function bindEvents() {
   document.querySelectorAll('.range-switch .btn[data-range]').forEach((button) => {
     button.onclick = () => {
       rememberSelection('facet_usage_range', Number(button.dataset.range));
+      // 切 7/30 天范围即退出按天筛选，回到近 N 天汇总
+      if (state.usageDay) {
+        state.usageDay = null;
+        $('usage-day').value = '';
+        rememberSelection('facet_usage_day', null);
+      }
       loadUsage(Number(button.dataset.range)).catch((e) => toast(e.message, 'bad'));
     };
   });

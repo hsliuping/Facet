@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from datetime import date
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -352,9 +353,22 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
             days = int(parts[3]) if len(parts) > 3 and parts[3] else 30
         except ValueError:
             days = 30
+        # ?day=YYYY-MM-DD 按天筛选：把统计窗口收窄到该日（趋势、渠道分布、
+        # 缓存命中与模型表同步只看这一天）；格式非法时忽略并回退到范围模式。
+        query = dict(p.split("=", 1)
+                     for p in urlsplit(h.path or "").query.split("&") if "=" in p)
+        day_iso = unquote(query.get("day", "")).strip()
+        on = None
+        if day_iso:
+            try:
+                on = date.fromisoformat(day_iso)
+            except ValueError:
+                day_iso = ""
+            else:
+                days = 1
         if app.usage:
-            payload = app.usage.series(days)
-            stats = app.usage.model_stats(days)
+            payload = app.usage.series(days, on=on)
+            stats = app.usage.model_stats(days, on=on)
             by_name = {c.name: c for c in app.config.channels}
             for row in stats.get("models") or []:
                 channel = by_name.get(row.get("channel"))
@@ -364,9 +378,11 @@ def handle(app, h, method: str, path: str, raw: bytes) -> bool:
                             or channel.tier or "")
                 row["tier"] = tier
             payload["models"] = stats.get("models") or []
+            payload["day"] = day_iso or None
             _json(h, 200, payload)
         else:
             _json(h, 200, {"range": days, "days": [], "channels": [], "models": [],
+                           "day": day_iso or None,
                            "note": "usage recorder not enabled"})
         return True
 
